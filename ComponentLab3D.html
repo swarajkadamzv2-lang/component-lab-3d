@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Component Lab 3D</title>
+<meta name="claude:search" content="3D breadboard electronics simulator with a component encyclopedia and part explorer. Place parts on a virtual board, wire in off-board modules such as microcontroller boards, batteries and motors with jumper wires, and watch simplified circuit behaviour. A virtual circuit lab for learning.">
+<style>
+:root{--bg:#eef2f6;--panel:#fff;--ink:#162033;--line:#d3dbe6;--cu:#c45f16;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1320;--panel:#172033;--ink:#e8eefb;--line:#2b3956;--cu:#ffa04d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0d1320;--panel:#172033;--ink:#e8eefb;--line:#2b3956;--cu:#ffa04d;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;padding:12px;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+h1{font-size:21px;margin:0}h3{margin:0 0 6px}
+button,select,input[type=search]{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 11px}
+button{cursor:pointer}button:hover{border-color:var(--cu)}button[aria-pressed="true"]{background:var(--cu);border-color:var(--cu);color:var(--panel)}
+.bar{display:flex;flex-wrap:wrap;gap:6px}
+.app{display:grid;grid-template-columns:240px minmax(0,1fr) 250px;gap:10px;height:calc(100vh - 110px);min-height:520px}
+.lib,aside{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;overflow:auto;min-height:0}
+.lib{display:flex;flex-direction:column;gap:8px}.lib>*{width:100%;flex:none}
+#pal{display:grid;gap:5px}#pal button{text-align:left;display:flex;align-items:center;gap:8px;padding:4px 8px 4px 4px}
+#pal img{width:64px;height:48px;flex:none;border-radius:6px;background:radial-gradient(#5a6f99,#141d33)}
+#big{width:100%;aspect-ratio:4/3;border-radius:10px;margin-bottom:8px;background:radial-gradient(#5a6f99,#141d33)}
+.stage{display:flex;flex-direction:column;min-width:0;min-height:0}
+#view{flex:1;min-height:0;border-radius:14px;overflow:hidden;touch-action:none;background:radial-gradient(ellipse at 50% 35%,#46597d,#10182a 75%)}
+#view canvas{display:block}
+#hint{font-weight:600;color:var(--cu);padding:6px 2px 0}#live{white-space:pre-line;font-weight:600}input[type=range]{width:100%;accent-color:var(--cu)}
+#scope{width:100%;height:90px;background:#071a12;border-radius:8px}
+@media(max-width:800px){.app{display:flex;flex-direction:column;height:auto}.stage{height:62vh}.lib{max-height:260px;order:2}aside{order:3}}
+</style></head><body>
+<header><h1>Component Lab 3D</h1><div class="bar"><a href="#explorer" style="color:var(--cu);align-self:center">Part explorer ↓</a><button id="sel">Inspect</button><button id="move">Move</button><button id="del">Delete</button><button id="clr">Clear board</button><button id="demo">LED example</button><button id="demo2">555 blinker</button><button id="home">Angle view</button><button id="top">Top view</button><select id="bat" aria-label="Battery voltage"><option value="0">Board battery off</option><option value="3">3 V</option><option value="5">5 V</option><option value="9" selected>9 V</option><option value="12">12 V</option></select></div></header>
+<div class="app"><nav class="lib" aria-label="Parts library"><input id="find" type="search" placeholder="Search 2000+ parts" aria-label="Search parts"><select id="cat" aria-label="Component category"></select><div id="pal"></div></nav>
+<div class="stage"><div id="view"></div><div id="hint" aria-live="polite"></div></div>
+<aside><img id="big" hidden alt="3D preview of the selected part"><h3 id="name">Connection board</h3><p id="info">The red rail is battery +, the blue rail is −. In each column, the 5 holes on one side of the centre gap are joined. Pick a part, then click one hole for each of its pins.</p><div id="more"></div><div id="ctl"></div><p id="live"></p><canvas id="scope" width="300" height="90" aria-label="Voltage trace of the inspected part"></canvas></aside></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),VT=.02585,T=THREE;
+const ex=x=>x<40?Math.exp(x):Math.exp(40)*(x-39);
+const fmt=(v,u)=>{const a=Math.abs(v);if(a<1e-9)return'0 '+u;const[s,p]=a>=1e3?[.001,'k']:a>=1?[1,'']:a>=.001?[1e3,'m']:a>=1e-6?[1e6,'µ']:[1e9,'n'];return +(v*s).toPrecision(3)+' '+p+u};
+/* every part: f(pin voltages) gives the current into each pin */
+const two=g=>(v,p,dt)=>{const i=g(v[0]-v[1],p,dt);return[i,-i]};
+const res=R=>two((v,p)=>v/(typeof R=='function'?R(p):R));
+const dio=(Is,n,z)=>two(v=>Is*(ex(v/n/VT)-1)-(z?1e-9*ex((-v-z+.4)/.05):0));
+const bjt=s=>v=>{const f=ex(s*(v[1]-v[2])/VT),r=ex(s*(v[1]-v[0])/VT),c=1e-14*(f-r-(r-1)/2),b=1e-14*((f-1)/100+(r-1)/2);return[s*c,s*b,-s*(c+b)]};
+const fet=s=>v=>{let d=s*v[0],g=s*v[1],q=s*v[2],k=1;if(d<q){[d,q]=[q,d];k=-1}const o=g-q-2,u=d-q,i=k*s*(o<=0?0:u<o?.1*(o*u-u*u/2):.05*o*o)+1e-8*(v[0]-v[2]);return[i,0,-i]};
+const cap=C=>two((v,p,dt)=>C*(v-p.st)/dt),ind=L=>two((v,p,dt)=>p.st+v*dt/L+v*1e-6);
+const CATS={},D={};
+function def(cat,id,shape,color,f,info,o={}){(CATS[cat]=CATS[cat]||[]).push(id);D[id]=Object.assign({shape,color,f,info,pins:['1','2']},o)}
+const R='Limits current and divides voltage (V = IR). No polarity.';
+def('Wires','Jumper wire','wire',0x22aa66,res(.01),'Joins two points.');
+[220,1000,10000,100000].forEach(r=>def('Resistors',fmt(r,'Ω'),'res',0xd8b98a,res(r),R));
+def('Resistors','Potentiometer','box',0x2568b0,res(p=>10+p.k*1e4),'A variable resistor (used here as a two-pin rheostat).',{slider:'Position'});
+def('Resistors','LDR','disc',0xc9803a,res(p=>200*Math.pow(500,1-p.k)),'Light-dependent resistor: more light, less resistance.',{slider:'Light level'});
+def('Resistors','NTC thermistor','disc',0x333333,res(p=>1e4*Math.exp(3950*(1/(273+p.k*100)-1/298))),'Resistance falls as temperature rises.',{slider:'Temperature 0–100 °C'});
+def('Capacitors','Ceramic 100 nF','disc',0xd9962b,cap(1e-7),'Non-polarised. Filters high-frequency noise.',{c:1});
+[10,100,1000].forEach(u=>def('Capacitors','Electrolytic '+u+' µF','can',0x1f4fa0,cap(u*1e-6),'Polarised: pin 1 is +. Stores charge for smoothing and timing.',{c:1,pins:['+','−']}));
+[1,10].forEach(h=>def('Inductors',h+' H inductor','res',0xc87533,ind(h),'A coil that stores magnetic energy and resists changes in current.',{l:1}));
+const AK={pins:['anode','cathode']};
+def('Diodes','1N4148 signal','res',0xb5452b,dio(2.5e-9,1.75),'Fast small-signal diode. Conducts anode to cathode.',AK);
+def('Diodes','1N4007 rectifier','res',0x222222,dio(1e-10,1.7),'Power rectifier, about 0.7–1 V drop.',AK);
+def('Diodes','Schottky','res',0x555566,dio(1e-7,1.1),'Low forward drop and fast switching.',AK);
+def('Diodes','Zener 5.1 V','res',0x8a4a9a,dio(1e-12,1.5,5.1),'Conducts in reverse near 5.1 V. Used as a voltage reference.',AK);
+[['Red',2,0xff2a2a],['Yellow',2.1,0xffd21f],['Green',2.2,0x22e055],['Blue',3,0x2a6cff],['White',3.1,0xf4f4ff]].forEach(([n,v,c])=>def('LEDs',n+' LED','led',c,dio(.02/Math.exp(v/2/VT),2),'Emits light when forward biased. Always add a series resistor.',Object.assign({led:1},AK)));
+[['NPN transistor',bjt(1),['C','B','E']],['PNP transistor',bjt(-1),['C','B','E']],['N-channel MOSFET',fet(1),['D','G','S']],['P-channel MOSFET',fet(-1),['D','G','S']]].forEach(([n,f,pins])=>def('Transistors',n,'to92',0x26282c,f,'A three-pin electronic switch and amplifier. '+(n.includes('MOS')?'The gate voltage controls it.':'The base current controls it.')+' Real pin order varies.',{pins}));
+def('Switches','Toggle switch','box',0x999999,res(p=>p.on?.01:1e9),'Click it in Inspect mode to open or close.',{sw:1});
+def('Switches','Push button','can',0xcc2222,res(p=>p.on?.01:1e9),'Conducts while held down in Inspect mode.',{sw:1,push:1});
+def('Outputs','Lamp','led',0xffe9a0,res(150),'A filament bulb, modelled as 150 Ω.',{lamp:1});
+def('Outputs','Buzzer','can',0x17191c,res(300),'Sounds when powered (shown by shaking, no audio).',{shake:1});
+def('Outputs','DC motor','can',0xaab0b8,res(50),'Turns electrical energy into rotation. Modelled as 50 Ω.',{spin:1});
+
+[47,100,470,2200,4700,47000,1e6].forEach(r=>def('Resistors',fmt(r,'Ω'),'res',0xd8b98a,res(r),R));
+[['Photoresistor (CdS)','disc',0xaa6622],['Flex sensor','box',0x333355],['Force sensor','disc',0x777777]].forEach(([n,sh,c])=>def('Sensors',n,sh,c,res(p=>500+(1-p.k)*5e4),'Sensor whose resistance changes with its input. Move the slider.',{slider:'Stimulus'}));
+def('Sensors','Phototransistor','led',0x445566,two((v,p)=>p.k*.01*Math.tanh(Math.max(v,0)*3)),'Passes more current as light increases.',{pins:['C','E'],slider:'Light level'});
+[1e-9,1e-6,4.7e-6].forEach(c=>def('Capacitors','Film '+fmt(c,'F'),'box',0xaa3333,cap(c),'Non-polarised film capacitor.',{c:1}));
+[1,470,4700].forEach(u=>def('Capacitors','Electrolytic '+u+' µF','can',0x1f4fa0,cap(u*1e-6),'Polarised: pin 1 is +.',{c:1,pins:['+','−']}));
+def('Inductors','Choke 100 mH','res',0x557733,ind(.1),'Blocks fast changes in current.',{l:1});
+def('Inductors','Transformer 1:2','dip',0x664422,(v,p)=>{const i=(v[2]-v[3]-2*(v[0]-v[1]-p.st))/10;return[-2*i+(v[0]-v[1])*1e-4,2*i-(v[0]-v[1])*1e-4,i,-i]},'Doubles a changing primary voltage. Feed it from the AC source.',{pins:['P1','P2','S1','S2'],after:(p,v,i,dt)=>p.st+=(v[0]-v[1]-p.st)*dt/5});
+const src=(n,c,E,info)=>def('Sources',n,'can',c,two(v=>v-E()),info,{pins:['+','−']});
+src('1.5 V cell',0x228844,()=>1.5,'A single cell.');src('AC 1 Hz, 5 V',0x8833aa,()=>5*Math.sin(2*Math.PI*tsim),'Sine wave source.');src('Square wave 2 Hz',0xaa5500,()=>(tsim*2)%1<.5?5:0,'0 to 5 V pulses.');
+def('Sources','Solar panel','box',0x112266,two((v,p)=>-p.k*.05+1e-12*ex(v/.2)),'Makes current from light, up to about 4.9 V.',{pins:['+','−'],slider:'Sunlight'});
+def('Diodes','Photodiode','led',0x333344,two((v,p)=>2.5e-9*ex(v/.045)-p.k*1e-4),'Reverse current rises with light.',Object.assign({slider:'Light level'},AK));
+def('LEDs','Infrared LED','led',0x662233,dio(.02/Math.exp(1.3/.0517),2),'Emits invisible infrared light.',AK);
+def('LEDs','UV LED','led',0x8822ff,dio(.02/Math.exp(3.3/.0517),2),'Emits near-ultraviolet light.',Object.assign({led:1},AK));
+def('Transistors','IGBT','to92',0x333333,fet(1),'MOS gate with a high-power output (simplified).',{pins:['C','G','E']});
+const latch=(n,ac)=>def('Thyristors',n,'to92',0x222233,(v,p)=>{const g=1e-9*(ex((v[1]-v[2])/.045)-1),u=v[0]-v[2],a=p.q?(ac?u:2e-9*(ex(u/.05)-1)):u*1e-9;return[a,g,-a-g]},'Latches on after a gate pulse, until current nearly stops.',{pins:ac?['MT2','G','MT1']:['A','G','K'],after:(p,v,i)=>{if(i[1]>.001)p.q=1;else if(Math.abs(i[0])<.003)p.q=0}});
+latch('SCR',0);latch('TRIAC',1);
+def('Protection','Fuse 200 mA','res',0xbbddee,res(p=>p.q?1e9:1),'Opens permanently above 200 mA. Replace it after it blows.',{after:(p,v,i)=>{if(Math.abs(i[0])>.2)p.q=1}});
+def('Protection','Varistor 14 V','disc',0x2255aa,two(v=>Math.sign(v)*1e-3*Math.pow(Math.min(Math.abs(v)/14,2),25)),'Conducts hard on voltage spikes.');
+def('Switches','Reed switch','res',0x88ccbb,res(p=>p.k>.5?.05:1e9),'Closes when a magnet is near.',{slider:'Magnet closeness'});
+def('Switches','SPDT switch','box',0x777788,(v,p)=>{const a=(v[1]-v[p.on?2:0])/.01;return p.on?[0,a,-a]:[-a,a,0]},'Connects COM to one of two outputs. Click to change.',{sw:1,pins:['A','COM','B']});
+def('Switches','Relay','dip',0x2244aa,(v,p)=>{const c=(v[0]-v[1])/200,s=(v[2]-v[3])/(p.q?.05:1e9);return[c,-c,s,-s]},'Coil current closes an isolated contact.',{pins:['coil+','coil−','C','NO'],after:(p,v,i)=>p.q=Math.abs(i[0])>.015?1:0});
+const H=x=>.5+.5*Math.tanh((x-batt/2)*8),IC='Simplified: powered internally from the battery, so no supply pins are needed.';
+[['AND gate',(a,b)=>a*b],['OR gate',(a,b)=>a+b-a*b],['NAND gate',(a,b)=>1-a*b],['NOR gate',(a,b)=>(1-a)*(1-b)],['XOR gate',(a,b)=>a+b-2*a*b]].forEach(([n,g])=>def('ICs',n,'dip',0x1c1d21,v=>[v[0]*1e-6,v[1]*1e-6,(v[2]-batt*g(H(v[0]),H(v[1])))/50],IC,{pins:['A','B','Y']}));
+def('ICs','NOT gate','dip',0x1c1d21,v=>[v[0]*1e-6,(v[1]-batt*(1-H(v[0])))/50],IC,{pins:['A','Y']});
+def('ICs','Op-amp','dip',0x1c1d21,v=>[0,0,(v[2]-batt/2*(1+Math.tanh((v[0]-v[1])*100)))/75],IC+' Also works as a comparator.',{pins:['in+','in−','out']});
+def('ICs','555 timer','dip',0x1c1d21,(v,p)=>[0,0,v[2]/(p.q?1e9:100),(v[3]-(p.q?batt:0))/50],IC+' TRIG below ⅓ supply sets the output; THR above ⅔ resets it.',{pins:['TRIG','THR','DIS','OUT'],after:(p,v)=>{if(v[0]<batt/3)p.q=1;else if(v[1]>batt*2/3)p.q=0}});
+def('ICs','7805 regulator','to92',0x333940,v=>{const o=v[2]-v[1]-Math.min(5,Math.max(v[0]-v[1]-2,0));return[-o,0,o]},'Holds 5 V out when the input is above 7 V.',{pins:['IN','GND','OUT']});
+def('Meters','Voltmeter','box',0xddaa22,res(1e7),'Connect across a part, then inspect to read volts.',{pins:['+','−']});
+def('Meters','Ammeter','box',0x22aaaa,res(.05),'Connect in series, then inspect to read current.',{pins:['+','−']});
+def('Outputs','Speaker','disc',0x222222,res(8),'8 Ω load. Use a series resistor. No audio.',{shake:1});
+def('Outputs','Fan','can',0x445566,res(100),'A small DC fan.',{spin:1});
+def('Outputs','Heater','res',0xcc4411,res(47),'Turns current into heat.');
+
+/* full catalogue: "Name=key" borrows a working simulation, others are reference models */
+const K={r:'1 kΩ',pot:'Potentiometer',ntc:'NTC thermistor',var:'Varistor 14 V',ldr:'LDR',cc:'Ceramic 100 nF',el:'Electrolytic 100 µF',fm:'Film 1 µF',d:'1N4148 signal',pd:'1N4007 rectifier',z:'Zener 5.1 V',sk:'Schottky',led:'Red LED',ir:'Infrared LED',ph:'Photodiode',uv:'UV LED',n:'NPN transistor',pn:'PNP transistor',nm:'N-channel MOSFET',pm:'P-channel MOSFET',pt:'Phototransistor',ig:'IGBT',t555:'555 timer',op:'Op-amp',not:'NOT gate',nand:'NAND gate',and:'AND gate',or:'OR gate',xor:'XOR gate',v5:'7805 regulator',push:'Push button',sw:'Toggle switch',reed:'Reed switch',fuse:'Fuse 200 mA',mot:'DC motor',buz:'Buzzer',spk:'Speaker',lamp:'Lamp',sol:'Solar panel',l:'1 H inductor',w:'Jumper wire',tr:'Transformer 1:2',rel:'Relay'};
+const LIST=[
+['Resistors','res',0xd8b98a,'Opposes current.','Carbon Film Resistor=r;Metal Film Resistor=r;Metal Oxide Resistor=r;Wire Wound Resistor=r;Ceramic Resistor=r;Cement Resistor=r;SMD Resistor=r;Zero Ohm Resistor=w;Fusible Resistor;Flameproof Resistor=r;Precision Resistor=r;High Voltage Resistor=r;Shunt Resistor;Potentiometer;Trimmer Potentiometer=pot;Rheostat=pot;Digital Potentiometer;Thermistor=ntc;Varistor (MOV)=var;Photoresistor (LDR)=ldr'],
+['Capacitors','disc',0xd9962b,'Stores energy in an electric field.','Ceramic Capacitor=cc;Electrolytic Capacitor=el;Aluminium Capacitor=el;Tantalum Capacitor=el;Film Capacitor=fm;Polyester Capacitor=fm;Polypropylene Capacitor=fm;Mica Capacitor=cc;Paper Capacitor=fm;Glass Capacitor=cc;Supercapacitor;Variable Capacitor;Trimmer Capacitor;Safety Capacitor (X);Safety Capacitor (Y);SMD Capacitor=cc;Bipolar Capacitor=fm;Motor Run Capacitor;Motor Start Capacitor;Feedthrough Capacitor'],
+['Diodes','res',0x333333,'A semiconductor junction device.','PN Junction Diode=d;Zener Diode=z;Schottky Diode=sk;Light Emitting Diode (LED)=led;Infrared LED;Photodiode;Laser Diode;Tunnel Diode;Varactor Diode;PIN Diode;TVS Diode;Avalanche Diode;Gunn Diode;OLED;UV LED;RGB LED;Bridge Rectifier;Fast Recovery Diode=d;Switching Diode=d;Freewheeling Diode=pd'],
+['Transistors','to92',0x26282c,'Switches or amplifies a signal.','NPN Transistor=n;PNP Transistor=pn;BJT=n;MOSFET=nm;N-Channel MOSFET=nm;P-Channel MOSFET=pm;JFET;IGBT;Darlington Transistor;Phototransistor;UJT;HEMT;Power Transistor=n;RF Transistor=n;Digital Transistor;SMD Transistor=n;Bipolar Power Transistor=n;Insulated Gate Transistor=ig;Dual-Gate MOSFET;GaN Transistor'],
+['ICs','dip',0x1c1d21,'An integrated circuit in one package.','555 Timer IC=t555;LM358 Op-Amp=op;LM741 Op-Amp=op;LM324 Op-Amp=op;LM339 Comparator=op;LM386 Audio Amplifier;NE5532 Audio IC;CD4017 Decade Counter;CD4026 Counter;74HC595 Shift Register;74LS00 NAND Gate=nand;74HC04 Inverter=not;74HC08 AND Gate=and;74HC32 OR Gate=or;74HC86 XOR Gate=xor;ATmega328P;ATmega2560;ESP8266;ESP32;STM32 Microcontroller;PIC Microcontroller;EEPROM IC;SRAM IC;DRAM IC;Flash Memory IC;ADC IC;DAC IC;RTC IC;PWM Controller IC;USB Controller IC;Motor Driver IC;Battery Management IC;Voltage Reference IC;Audio Codec IC;Ethernet Controller IC'],
+['Power','dip',0x333940,'Regulates, converts or protects power.','7805 Voltage Regulator=v5;7812 Voltage Regulator;7815 Voltage Regulator;7905 Voltage Regulator;7912 Voltage Regulator;LM317 Adjustable Regulator;LM337 Adjustable Regulator;AMS1117 Regulator;LM2596 Buck Converter IC;XL4015 Converter IC;Boost Converter IC;Buck Converter IC;Buck-Boost Converter IC;DC-DC Converter Module;AC-DC Converter Module;Switching Power Supply;Power MOSFET=nm;Power Diode=pd;Schottky Rectifier=sk;Power Transformer=tr;Current Sense Amplifier;Voltage Reference;PFC Controller;Battery Protection IC;DC-DC Power Module'],
+['Switches','box',0x777788,'Opens, closes or selects a signal path.','Push Button Switch=push;Toggle Switch=sw;Rocker Switch=sw;Slide Switch=sw;Rotary Switch;DIP Switch;Tactile Switch=push;Reed Switch=reed;Micro Switch=push;Limit Switch=push;Foot Switch=push;Key Switch=sw;Membrane Switch=push;Magnetic Switch=reed;Rotary Encoder;Emergency Stop Switch;Selector Switch;Touch Switch;Capacitive Touch Button;Push-to-Break Switch'],
+['Sensors','box',0x2a7a55,'Measures a physical quantity.','Temperature Sensor=ntc;Humidity Sensor;Pressure Sensor;Gas Sensor;Smoke Sensor;Flame Sensor;Ultrasonic Sensor;Infrared Sensor;PIR Motion Sensor;LDR Sensor=ldr;Touch Sensor;Hall Effect Sensor;Magnetic Sensor;Accelerometer;Gyroscope;Magnetometer;Tilt Sensor;Vibration Sensor;Sound Sensor;Microphone Sensor;Rain Sensor;Water Level Sensor;Soil Moisture Sensor;pH Sensor;TDS Sensor;Flow Sensor;Load Cell;Strain Gauge;Force Sensor;Proximity Sensor;Color Sensor;Gesture Sensor;Fingerprint Sensor;Heartbeat Sensor;Optical Encoder;GPS Module;LiDAR Sensor;Current Sensor;Voltage Sensor;Distance Sensor'],
+['Connectors','box',0x9a9fa8,'Joins boards, cables and power.','USB Type-A Connector;USB Type-B Connector;USB Type-C Connector;Micro USB Connector;HDMI Connector;VGA Connector;RJ45 Connector;RJ11 Connector;DC Barrel Jack;Audio Jack;RCA Connector;BNC Connector;SMA Connector;F-Type Connector;JST Connector;Molex Connector;Dupont Connector;Screw Terminal;Pin Header;Female Header;IC Socket;Battery Holder;Spring Terminal;Spade Terminal;Ring Terminal'],
+['Relays and protection','box',0x2244aa,'Switches remotely or guards against faults.','Electromechanical Relay=rel;Solid State Relay;Reed Relay=rel;Latching Relay;Automotive Relay=rel;Thermal Fuse;Glass Fuse=fuse;Blade Fuse=fuse;Resettable PTC Fuse;Circuit Breaker;MOV Surge Protector=var;TVS Protection Device;Gas Discharge Tube;ESD Protection Diode;Earth Leakage Protection Device'],
+['Motors and actuators','can',0xaab0b8,'Turns electricity into motion.','Brushed DC Motor=mot;Brushless DC Motor;Stepper Motor;Servo Motor;AC Motor;Induction Motor;Universal Motor;Linear Motor;Gear Motor=mot;Vibration Motor=mot;Coreless Motor=mot;Solenoid;Linear Actuator;Electromagnet;Piezo Actuator'],
+['Wireless','dip',0x145a78,'Used for radio, timing or communication.','Bluetooth Module;Wi-Fi Module;Zigbee Module;LoRa Module;RF Transmitter;RF Receiver;NFC Module;RFID Reader;GSM Module;GPS Receiver;Antenna;RF Amplifier;RF Mixer;Crystal Oscillator;SAW Filter;Ceramic Resonator;Quartz Crystal;Infrared Transmitter;Infrared Receiver;CAN Bus Transceiver'],
+['Displays and output','box',0x17324a,'Shows information or makes sound.','LCD Display;OLED Display;TFT Display;Seven-Segment Display;Dot Matrix Display;E-Paper Display;LED Matrix;RGB LED Strip;Buzzer;Piezo Buzzer=buz;Speaker;Headphone Driver=spk;Indicator Lamp=lamp;Neon Lamp;Vacuum Fluorescent Display'],
+['Magnetics','res',0xc87533,'Uses a magnetic field.','Air Core Inductor=l;Iron Core Inductor=l;Ferrite Core Inductor=l;Toroidal Inductor=l;SMD Inductor=l;Common Mode Choke;Differential Mode Choke=l;Power Inductor=l;Flyback Transformer;Pulse Transformer=tr;Current Transformer;Ferrite Bead;EMI Filter;RF Choke=l;Variable Inductor'],
+['Prototyping and PCB','box',0x1f7a3a,'Used to build and assemble circuits.','Breadboard;Perfboard;Stripboard;PCB;Copper Clad Board;Jumper Wire=w;Hookup Wire=w;Ribbon Cable;Heat Sink;Thermal Pad;IC Base;PCB Screw;PCB Spacer;PCB Mounting Clip;Test Point;Soldering Pad;Solder Wire;Solder Paste;Flux;PCB Fuse Holder'],
+['Optoelectronics','box',0x553377,'Works with light or has a special role.','Optocoupler;Phototransistor Optocoupler;Optical Isolator;Laser Module;IR Emitter=ir;IR Receiver;Photovoltaic Cell=sol;Solar Panel;Photomultiplier Tube;EL Panel;Piezoelectric Element;MEMS Microphone;MEMS Oscillator;Vacuum Tube;Gas Discharge Indicator'],
+['Miscellaneous','dip',0x2a2c33,'A specialised part or module.','Resistor Network;Capacitor Network;Digital Isolator;Analog Switch;Multiplexer;Demultiplexer;Logic Level Shifter;Watchdog Timer;Frequency Divider;Frequency Synthesizer;Crystal Filter;Delay Line;Thermal Cutoff;Bimetallic Strip;Electronic Ignition Module;Battery Charging Module;Power Bank Module;USB-to-Serial Converter;USB-to-UART Bridge;Logic Analyzer Module']];
+let total=0,working=0;
+LIST.forEach(([cat,shape,color,about,names])=>{const c='All: '+cat;names.split(';').forEach(t=>{const[n,key]=t.split('=');total++;
+ if(D[n]){(CATS[c]=CATS[c]||[]).push(n);working++;return}
+ const src=K[key];if(src){working++;def(c,n,D[src].shape,D[src].color,D[src].f,about+' Simulated with the simplified “'+src+'” model.',Object.assign({},D[src],{info:about+' Simulated with the simplified “'+src+'” model.'}))}
+ else def(c,n,shape,color,v=>v.map(()=>0),about+' 3D reference model only: it has no electrical effect on the board.',{ref:1})})});
+
+[['Red',0xdd2222],['Black',0x151515],['Yellow',0xffcc00],['Green',0x22aa44],['Blue',0x2266dd],['White',0xeeeeee]].forEach(([n,c])=>def('Wires',n+' male-female jumper','wire',c,res(.01),'Jumper with a pin on one end and a socket on the other, for joining a module header to a breadboard. Modelled as 0.01 Ω.',{w:.09,mf:1,pins:['male','female']}));
+[['Red jumper (power)',0xdd2222,.09,.01],['Black jumper (ground)',0x151515,.09,.01],['Yellow jumper',0xffcc00,.09,.01],['Blue jumper',0x2266dd,.09,.01],['White jumper',0xeeeeee,.09,.01],['Orange jumper',0xff7700,.09,.01],['Solid core wire 22 AWG',0x8833aa,.07,.005],['Stranded wire 18 AWG',0xaa1111,.13,.002],['Thick power cable 12 AWG',0x222222,.2,.001],['Thin wire 30 AWG',0x22aaaa,.035,.04],['Bare copper wire',0xc87533,.07,.005],['Tinned copper wire',0xc9ced3,.07,.006],['Aluminium wire',0xa8adb3,.09,.008],['Silver wire',0xe8ecf0,.07,.004],['Enamelled magnet wire',0x9a3b1c,.05,.02],['Nichrome resistance wire',0x777777,.05,10],['Coaxial cable (centre core)',0x111111,.17,.05],['Shielded cable (core)',0x55606c,.15,.02],['Silicone test lead',0xcc0033,.16,.01]].forEach(([n,c,w,r])=>def('Wires',n,'wire',c,res(r),'Modelled as a fixed '+r+' Ω link. Real resistance depends on length and gauge.',{w}));
+[['9 V battery',9,0x23272f],['AA cell 1.5 V',1.5,0x2a7a44],['AAA cell 1.5 V',1.5,0x8a2a7a],['AA pack 6 V',6,0x333333],['Coin cell CR2032 3 V',3,0xc9ced3],['Li-ion 18650 3.7 V',3.7,0x1f5fbf],['12 V battery',12,0x7a2a22]].forEach(([n,E,c])=>def('Batteries',n,'batt',c,two(v=>v-E),'A '+E+' V source with a simplified 1 Ω internal resistance.',{pins:['+','−']}));
+/* standard value series: each entry is a value and package variant */
+const E24=[10,11,12,13,15,16,18,20,22,24,27,30,33,36,39,43,47,51,56,62,68,75,82,91],E12=E24.filter((_,i)=>i%2==0),E96=[...Array(96)].map((_,i)=>Math.round(100*10**(i/96)));
+const span=(series,lo,hi)=>{const o=[];for(let d=-2;d<9;d++)series.forEach(b=>{const v=+(b*10**d).toPrecision(3);if(v>=lo&&v<=hi)o.push(v)});return o};
+const many=(cat,list,name,shape,color,f,info,extra={})=>list.forEach(v=>def(cat,name(v),shape,color,f(v),info,extra));
+[['1% metal film',E96.map(x=>x/10),10,9.76e6,'res',0x6fa8c9],['5% carbon 1/4 W',E24,1,9.1e6,'res',0xd8b98a],['1 W metal oxide',E24,1,9.1e6,'res',0x8d8f8a],['SMD 0603',E24,1,9.1e6,'smd',0x151515],['SMD 0805',E24,1,9.1e6,'smd',0x151515],['SMD 1206',E24,1,9.1e6,'smd',0x151515],['5 W wirewound',E12,1,8200,'res',0xe8e4da]].forEach(([t,ser,lo,hi,sh,c])=>many('Values: '+t,span(ser,lo,hi),r=>fmt(r,'Ω')+' '+t,sh,c,res,'Simulated as this resistance. Power rating and tolerance are not simulated.'));
+const fc=pf=>pf<1e3?+pf.toPrecision(3)+' pF':pf<1e6?+(pf/1e3).toPrecision(3)+' nF':+(pf/1e6).toPrecision(3)+' µF';
+[['ceramic capacitor',span(E12,1,8.2e6),'disc',0xd9962b],['SMD 0805 capacitor',span(E12,1,8.2e6),'smd',0xb08a5a],['film capacitor',span(E12,1000,8.2e6),'box',0xaa3333],['electrolytic capacitor',span([10,15,22,33,47,68],1e5,1e10),'can',0x1f4fa0]].forEach(([t,l,sh,c])=>many('Values: '+t,l,x=>fc(x)+' '+t,sh,c,x=>cap(x*1e-12),'Simulated as this capacitance. Voltage rating is not simulated.',{c:1}));
+many('Values: inductors',span(E12,1,8.2e5),u=>(u<1e3?u+' µH':+(u/1e3).toPrecision(3)+' mH')+' inductor','res',0x557733,u=>ind(u*1e-6),'Simulated as an ideal inductor.',{l:1});
+['0.5 W','1 W'].forEach(w=>many('Values: Zener '+w,span(E24,2.4,75),z=>z+' V Zener '+w,'res',w=='1 W'?0x333333:0xb5452b,z=>dio(1e-12,1.5,z),'Zener diode with this breakdown voltage. Power rating is not simulated.',{pins:['anode','cathode']}));
+[['Mini breadboard (170 points)',17],['Half-size breadboard (400 points)',30],['Full-size breadboard (830 points)',63]].forEach(([n,cols])=>def('Breadboards',n,'bb',0xf4f1e8,v=>[0,0],'A spare board placed on the table. Drag it in Move mode. It is for layout only: wire circuits on the main board.',{board:cols}));
+const view=$('view'),ren=new T.WebGLRenderer({antialias:true,alpha:true});view.append(ren.domElement);ren.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new T.Scene,cam=new T.PerspectiveCamera(40,1,.1,200);scene.add(new T.HemisphereLight(0xffffff,0x334444,.9));const sun=new T.DirectionalLight(0xffffff,.6);sun.position.set(5,10,6);scene.add(sun);
+const lin=c=>new T.Color(c).convertSRGBToLinear();
+const mat=c=>new T.MeshPhysicalMaterial({color:lin(c),roughness:.38,metalness:.05,clearcoat:.6,clearcoatRoughness:.25}),shine=c=>new T.MeshStandardMaterial({color:lin(c),roughness:.22,metalness:.9});
+ren.outputEncoding=T.sRGBEncoding;ren.toneMapping=T.ACESFilmicToneMapping;
+/* studio reflections, generated in the browser */
+{const env=new T.Scene;env.add(new T.Mesh(new T.SphereGeometry(20,32,16),new T.MeshBasicMaterial({color:0x39435a,side:T.BackSide})));
+[[0,12,0,14,14,1],[-12,4,4,6,8,.7],[12,3,-5,4,9,.5]].forEach(([x,y,z,w,h,k])=>{const q=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({color:new T.Color(k*2,k*2,k*2),side:T.DoubleSide}));q.position.set(x,y,z);q.lookAt(0,0,0);env.add(q)});
+scene.environment=new T.PMREMGenerator(ren).fromScene(env,.04).texture}
+scene.children[0].intensity=.35;
+ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFSoftShadowMap;sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-12,right:12,top:9,bottom:-9});
+const fill=new T.DirectionalLight(0x99bbff,.3);fill.position.set(-8,4,-6);scene.add(fill);
+const add=(g,m,x,y,z,p=scene)=>{const o=new T.Mesh(g,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;p.add(o);return o};
+const box=(w,h,d)=>{const r=Math.min(w,h,d)*.18;if(r<.035)return new T.BoxGeometry(w,h,d);const q=new T.Shape,x=w/2-r,y=h/2-r;q.moveTo(-x,-y);q.lineTo(x,-y);q.lineTo(x,y);q.lineTo(-x,y);const g=new T.ExtrudeGeometry(q,{depth:d-2*r,bevelSize:r,bevelThickness:r,bevelSegments:4});g.center();return g},cyl=(r,h)=>new T.CylinderGeometry(r,r,h,24);
+function print(t,w,h,x,y,z,p,flat){const c=document.createElement('canvas');c.width=256;c.height=96;const g=c.getContext('2d');g.fillStyle='#d9dde3';g.textAlign='center';g.font='bold 38px monospace';g.fillText(t,128,60,244);const m=new T.MeshBasicMaterial({map:new T.CanvasTexture(c),transparent:true}),o=new T.Mesh(new T.PlaneGeometry(w,h),m);o.position.set(x,y,z);if(flat)o.rotation.x=-Math.PI/2;p.add(o)}
+const gc=document.createElement('canvas');gc.width=gc.height=64;{const g=gc.getContext('2d'),r=g.createRadialGradient(32,32,0,32,32,32);r.addColorStop(0,'#fff');r.addColorStop(.3,'#fff8');r.addColorStop(1,'#fff0');g.fillStyle=r;g.fillRect(0,0,64,64)}
+const glowTex=new T.CanvasTexture(gc);
+function text(s,x,y,z,p=scene){const c=document.createElement('canvas');c.width=256;c.height=48;const g=c.getContext('2d');g.font='bold 26px system-ui';g.textAlign='center';g.lineWidth=6;g.strokeStyle='#fff';g.strokeText(s,128,33);g.fillStyle='#111';g.fillText(s,128,33);const tx=new T.CanvasTexture(c);tx.encoding=T.sRGBEncoding;const o=new T.Sprite(new T.SpriteMaterial({map:tx,depthTest:false}));o.scale.set(2.4,.45,1);o.position.set(x,y,z);p.add(o)}
+add(box(16,.4,8),mat(0xf4f1e8),0,-.2,0);add(box(19.6,.3,10),mat(0x6b4a32),-1,-.56,0);
+const grid=new T.GridHelper(60,60,0x6c7fa6,0x34435f);grid.position.y=-.75;scene.add(grid);add(box(15.2,.05,.35),mat(0xbbb8ac),0,.02,0);
+add(box(15,.02,.08),mat(0xdd2222),0,.02,-3.75);add(box(15,.02,.08),mat(0x2255dd),0,.02,3.75);
+const Z=[-2.5,-2,-1.5,-1,-.5,.5,1,1.5,2,2.5],holes=[],hg=box(.22,.08,.22),hm=mat(0x2a2a2a),ring=new T.RingGeometry(.11,.17,4),rm=shine(0xb8bcc2);
+for(let c=0;c<30;c++){const x=(c-14.5)*.5;[...Z,-3.3,3.3].forEach((z,r)=>{const h=add(hg,hm,x,.02,z);const rg=add(ring,rm,x,.07,z);rg.rotation.set(-Math.PI/2,0,Math.PI/4);rg.castShadow=false;h.userData={n:r==10?1:r==11?0:(r<5?2:32)+c};holes.push(h)});if(c%5==0)text(c+1,x,.2,-2.95)}
+const bat3d=new T.Group,leads=new T.Group;bat3d.position.set(-9.3,0,0);scene.add(bat3d,leads);
+add(box(2,1.1,1.5),mat(0x23272f),0,.15,0,bat3d);add(box(2.02,.4,1.52),mat(0xd9772b),0,.15,0,bat3d);[-.4,.4].forEach(z=>add(cyl(.22,.25),shine(0xd7dbe0),0,.82,z,bat3d));text('Board battery',0,1.5,0,bat3d);
+function wireBattery(){leads.children.forEach(o=>o.geometry.dispose());leads.clear();const q=bat3d.position;[[0xdd2222,-.4,-3.3],[0x222222,.4,3.3]].forEach(([c,a,z])=>add(new T.TubeGeometry(new T.CatmullRomCurve3([new T.Vector3(q.x,.9,q.z+a),new T.Vector3((q.x-7.25)/2,1.8,(q.z+z)/2),new T.Vector3(-7.25,.08,z)]),32,.08,8),mat(c),0,0,0,leads))}
+wireBattery();text('+',-7.5,.3,-3.3);text('−',-7.5,.3,3.3);
+
+let parts=[],V=Array(62).fill(0),tool=null,picks=[],chosen=null,batt=9,tsim=0;
+const marks=new T.Group;scene.add(marks);
+function place(id,h,k=.5){const d=D[id],g=new T.Group,p={id,d,h:h.slice(),n:h.map(i=>holes[i].userData.n),st:0,k,on:false,cur:0,dots:[]};
+ const pts=h.map(i=>holes[i].position.clone()),mid=pts.reduce((a,b)=>a.add(b),new T.Vector3).divideScalar(pts.length);mid.y=d.shape=='wire'?1:1.3;
+ pts.forEach((a,j)=>{const up=a.clone().setY(mid.y*.8),c=new T.CatmullRomCurve3([a,up,mid]);add(new T.TubeGeometry(c,24,d.shape=='wire'?d.w||.09:.05,8),mat(d.shape=='wire'?d.color:0xaab0b4),0,0,0,g);
+  const dot=add(new T.SphereGeometry(.11,8,8),new T.MeshBasicMaterial({color:0xff9d00}),0,0,0,g);p.dots.push({dot,c,j});if(d.shape!='wire'&&d.pins[0]!='1')text(d.pins[j],a.x,.55,a.z+.2,g)});
+   if(d.mf)pts.forEach((a,j)=>{const f=j==1;add(box(f?.3:.22,f?.75:.45,f?.3:.22),mat(0x15171a),a.x,a.y+(f?.6:.45),a.z,g);add(box(.07,.35,.07),shine(0xd7dbe0),a.x,a.y+.12,a.z,g)});
+if(d.shape!='wire'){const b=new T.Group;b.position.copy(mid);g.add(b);p.body=b;p.m=mat(d.color);if(d.led||d.lamp){p.glow=new T.Sprite(new T.SpriteMaterial({map:glowTex,color:d.color,blending:T.AdditiveBlending,transparent:true,depthWrite:false,opacity:0}));p.glow.scale.set(3,3,1);p.glow.position.y=.4;p.light=new T.PointLight(d.color,0,5);p.light.position.y=1;b.add(p.glow,p.light)}const dx=pts[pts.length-1].x-pts[0].x,dz=pts[pts.length-1].z-pts[0].z;b.rotation.y=Math.atan2(-dz,dx);
+  const M=(g,m,x=0,y=0,z=0)=>add(g,m,x,y,z,b),X=o=>(o.rotation.z=Math.PI/2,o),metal=shine(0xd7dbe0),black=mat(0x15171a);
+  const lathe=(a,m)=>M(new T.LatheGeometry(a.map(q=>new T.Vector2(q[0],q[1])),40),m);
+  if(d.shape=='res'){X(lathe([[0,-.62],[.2,-.6],[.31,-.48],[.3,-.36],[.24,-.24],[.24,.24],[.3,.36],[.31,.48],[.2,.6],[0,.62]],p.m));
+   const band=(x,c,r)=>X(M(cyl(r,.09),mat(c),x));
+   if(/^[\d.]+ k?Ω/.test(id)){const n=parseFloat(id)*(id.includes('kΩ')?1000:1),fine=id.includes('1%'),dg=fine?3:2,ex10=Math.floor(Math.log10(n)+1e-9)-dg+1,digits=String(Math.round(n/10**ex10)),C=[0x111111,0x7a3f10,0xdd2222,0xff7700,0xffdd00,0x229933,0x2255cc,0x8833cc,0x888888,0xffffff];
+    [...digits].forEach((q,i)=>band(-.43+i*.2,C[q],i?.248:.322));band(-.43+dg*.2,ex10==-1?0xc9a227:ex10==-2?0xc0c0c0:C[ex10],.248);band(.43,fine?0x7a3f10:0xc9a227,.322)}
+   else if(d.pins[0]=='anode')band(.4,0xdddddd,.322);
+   else if(d.l)[-.4,-.2,0,.2,.4].forEach(x=>M(new T.TorusGeometry(.3,.05,8,32),shine(0xc87533),x).rotation.y=Math.PI/2)}
+  else if(d.shape=='led'){M(cyl(.45,.12),p.m,0,-.15);M(cyl(.38,.6),p.m,0,.2);M(new T.SphereGeometry(.38,32,16,0,7,0,Math.PI/2),p.m,0,.5);M(box(.12,.3,.3),metal,-.1,.15);M(box(.2,.08,.2),metal,.08,.3);p.m.transparent=true;p.m.opacity=.82}
+  else if(d.shape=='disc'){const o=M(new T.SphereGeometry(.48,32,20),p.m,0,.2);o.scale.z=.35}
+  else if(d.shape=='box'){M(box(1.1,.45,.7),p.m);M(box(1,.06,.6),metal,0,.25);p.knob=M(box(.14,.6,.14),shine(0xffffff),0,.45);[-.4,.4].forEach(x=>M(cyl(.07,.04),black,x,.3,.2))}
+  else if(d.shape=='batt'){if(id.startsWith('Coin'))M(cyl(.6,.2),shine(p.d.color),0,.1);else if(/cell|18650/.test(id)){X(M(cyl(id.startsWith('AAA')?.28:.38,1.5),p.m,0,.2));X(M(cyl(.12,.15),metal,-.82,.2))}else{M(box(1.5,1,.9),p.m,0,.3);[-.35,.35].forEach(x=>M(cyl(.16,.2),metal,x,.9))}}
+  else if(d.shape=='smd'){M(box(.9,.26,.5),p.m,0,.1);[-.45,.45].forEach(x=>M(box(.18,.28,.52),metal,x,.1))}
+  else if(d.shape=='dip'){M(box(2,.5,.95),p.m,0,.15);print(id.replace(/ (gate|timer|regulator)/,''),1.5,.55,.1,.41,-.05,b,true);M(cyl(.14,.02),mat(0x555a62),-1,.41).scale.x=.6;M(cyl(.07,.02),mat(0xdddddd),-.75,.41,.28);
+   for(let x=-.75;x<.8;x+=.5)[-.55,.55].forEach(z=>{M(box(.16,.07,.2),metal,x,.12,z);M(box(.16,.4,.06),metal,x,-.08,z*1.18)})}
+  else if(d.shape=='to92'){M(new T.CylinderGeometry(.48,.48,.8,32,1,false,-Math.PI/2,Math.PI),p.m,0,.25);M(box(.96,.8,.12),p.m,0,.25,-.05);print(id.split(' ')[0],.85,.32,0,.3,.02,b);[-.25,0,.25].forEach(x=>M(box(.09,.45,.05),metal,x,-.35))}
+  else{M(cyl(.55,.95),p.m,0,.3);M(cyl(.57,.1),metal,0,-.15);M(cyl(.47,.05),metal,0,.8);
+   if(d.c){M(new T.CylinderGeometry(.56,.56,.9,16,1,true,1.2,.65),mat(0xdfe6ee),0,.3);[0,Math.PI/2].forEach(r=>M(box(.7,.02,.04),black,0,.83).rotation.y=r)}
+   if(d.spin){M(cyl(.07,.4),metal,0,1);p.fan=M(box(1.3,.06,.2),mat(0xee7711),0,1.2);add(box(.2,.06,1.3),mat(0xee7711),0,0,0,p.fan)}
+   else if(!d.c)M(cyl(.2,.08),black,0,.84)}
+  text(id,mid.x,mid.y+1.1,mid.z,g);b.traverse(o=>o.userData.part=p)}
+ g.traverse(o=>{if(o.isMesh)o.userData.part=p});p.g=g;scene.add(g);parts.push(p);return p}
+function remove(p){scene.remove(p.g);parts=parts.filter(q=>q!=p);if(chosen==p)chosen=null}
+
+function step(dt){const N=V.length;let X=V.slice();
+ for(let it=0;it<150;it++){const J=[...Array(N)].map(()=>new Float64Array(N+1));
+  const stamp=(n,f)=>{const v=n.map(i=>X[i]),i0=f(v);n.forEach((a,r)=>J[a][N]-=i0[r]);n.forEach((b,c)=>{const w=v.slice();w[c]+=1e-6;f(w).forEach((i,r)=>J[n[r]][b]+=(i-i0[r])/1e-6)})};
+  for(let i=1;i<N;i++){J[i][i]+=1e-9;J[i][N]-=1e-9*X[i]}
+  stamp([1,0],two(v=>batt?(v-batt)*2:0));parts.forEach(p=>stamp(p.n,v=>p.d.f(v,p,dt)));window.offStamp&&offStamp(stamp);
+  for(let c=1;c<N;c++){let m=c;for(let r=c+1;r<N;r++)if(Math.abs(J[r][c])>Math.abs(J[m][c]))m=r;[J[c],J[m]]=[J[m],J[c]];for(let r=c+1;r<N;r++){const k=J[r][c]/J[c][c];if(k)for(let j=c;j<=N;j++)J[r][j]-=k*J[c][j]}}
+  const dv=Array(N).fill(0);let big=0;for(let r=N-1;r>0;r--){let s=J[r][N];for(let j=r+1;j<N;j++)s-=J[r][j]*dv[j];dv[r]=s/J[r][r];big=Math.max(big,Math.abs(dv[r]))}
+  for(let i=1;i<N;i++)X[i]+=Math.max(-.2,Math.min(.2,dv[i]));if(big<1e-5)break}
+ tsim+=dt;V=X;parts.forEach(p=>{const v=p.n.map(i=>V[i]),i=p.d.f(v,p,dt);p.amps=i;p.cur=Math.max(...i.map(Math.abs));if(p.d.after)p.d.after(p,v,i,dt);if(p.d.c)p.st=v[0]-v[1];if(p.d.l)p.st=i[0]})}
+
+/* 3D previews: each part model is rendered once and kept as an image */
+const shots={},pv=new T.Scene,pc=new T.PerspectiveCamera(30,4/3,.1,50);pv.environment=scene.environment;pv.add(new T.HemisphereLight(0xffffff,0x334455,.5));{const l=new T.DirectionalLight(0xffffff,.8);l.position.set(3,5,4);pv.add(l)}
+function thumb(id){if(shots[id])return shots[id];const d=D[id],cols=d.pins.length==2?[10,14]:d.pins.map((_,i)=>10+i*2),q=place(id,cols.map(c=>(c-1)*12+2)),o=q.body||q.g;remove(q);q.dots.forEach(x=>x.dot.visible=false);if(d.shape=='wire')q.dots.forEach(x=>o.remove(x.dot));
+ if(q.glow)o.remove(q.glow,q.light);o.position.set(0,0,0);o.rotation.set(0,-.45,0);
+ if(['res','led','disc','can'].includes(d.shape))[-.22,.22].forEach(x=>{const flat=d.shape=='res';const l=add(cyl(.04,flat?.7:.8),shine(0xd7dbe0),flat?x*3.7:x,flat?0:-.45,0,o);if(flat)l.rotation.z=Math.PI/2});
+ pv.add(o);const bb=new T.Box3().setFromObject(o),mid=bb.getCenter(new T.Vector3),far=bb.getSize(new T.Vector3).length()*1.75;
+ pc.position.set(0,.55,.85).normalize().multiplyScalar(far).add(mid);pc.lookAt(mid);
+ ren.setSize(160,120,false);ren.render(pv,pc);shots[id]=ren.domElement.toDataURL();pv.remove(o);ren.setSize(view.clientWidth,view.clientHeight,false);return shots[id]}
+/* guide: [match, how it works, typical uses, practical tip] */
+const FAM=[
+[/breadboard|perfboard|stripboard|PCB|copper clad|solder|flux|heat ?sink|thermal pad|IC base|test point/i,'Provides support, connection or cooling while a circuit is built.','Prototyping, assembly and repair.','On a breadboard each half-column is one connection.'],
+[/wire|cable|jumper|lead|connector|jack|socket|header|terminal|holder/i,'Metal conductors carry current between points.','Joining boards, sensors and supplies.','Check current rating, pin order and polarity.'],
+[/zener/i,'In reverse it breaks down at a set voltage and holds it nearly constant.','Voltage references and clamping.','Always add a series resistor.'],
+[/LED|lamp/i,'Current through it produces light.','Indicators, displays and lighting.','For an LED use R = (Vs − Vf) / I.'],
+[/diode|schottky|rectifier|1N4/i,'A junction conducts mainly from anode to cathode.','Rectification and protection.','The band marks the cathode.'],
+[/MOSFET|IGBT|JFET|HEMT|GaN/i,'A gate voltage controls current through a channel.','Motor switching, power supplies and amplifiers.','Protect from static and never leave a gate floating.'],
+[/transistor|NPN|PNP|BJT|UJT|SCR|TRIAC/i,'A small control signal switches or amplifies a larger current.','Amplifiers, switches and drivers.','Pin order differs between part numbers.'],
+[/capacitor/i,'Two plates separated by an insulator store charge: Q = C × V.','Smoothing, timing, coupling and filtering.','Stay below the voltage rating and discharge large ones safely.'],
+[/inductor|choke|transformer|ferrite|EMI/i,'A changing current creates a magnetic field that opposes the change.','Filters, converters and isolation.','Check saturation current and winding resistance.'],
+[/resist|Ω|rheostat|potentio|thermistor|varistor|LDR/i,'Resistance limits current: V = I × R, turning power into heat.','Current limiting, dividers, biasing and sensing.','Rate it for about twice the expected power.'],
+[/fuse|breaker|protection|surge|gas discharge|cutoff/i,'Opens or diverts current when a limit is exceeded.','Protecting people, wiring and circuits.','Never fit a higher-rated fuse.'],
+[/relay|switch|button|encoder/i,'Contacts or a sensing element open and close a signal path.','Controls, limits and remote switching.','Check the contact ratings.'],
+[/motor|solenoid|actuator|magnet|fan/i,'A magnetic field or piezo material produces movement.','Robotics, locks, pumps and cooling.','Use a driver and flyback protection.'],
+[/sensor|meter|gauge|load cell|GPS|LiDAR/i,'Turns a physical change into an electrical signal.','Measurement, automation and safety.','Calibrate it and check its supply voltage.'],
+[/display|buzzer|speaker|headphone/i,'Turns electrical signals into an image or sound.','User feedback and instruments.','Many displays need a driver chip.'],
+[/battery|cell|solar|AC 1|square/i,'Supplies voltage and current.','Powering and testing circuits.','Never short a battery, especially lithium.'],
+[/./,'A packaged circuit or special device that works when correctly powered.','Control, communication, timing and signal processing.','Decouple supply pins with 100 nF.']];
+const ONE={};('Fusible Resistor=opens like a fuse when overloaded|Shunt Resistor=very low value used to measure current|Digital Potentiometer=resistance set by digital commands|Supercapacitor=very large capacitance for short backup|Variable Capacitor=adjustable capacitance for tuning|Trimmer Capacitor=screw-set capacitor for calibration|Safety Capacitor (X)=rated to sit across mains lines|Safety Capacitor (Y)=rated between mains and earth|Motor Run Capacitor=stays in circuit on an AC motor|Motor Start Capacitor=gives extra torque at motor start|Feedthrough Capacitor=filters noise through a shield|Laser Diode=emits a coherent beam; never look into it|Tunnel Diode=has a negative resistance region|Varactor Diode=voltage-controlled capacitance|PIN Diode=RF switch and attenuator|TVS Diode=absorbs voltage spikes|Avalanche Diode=designed for controlled breakdown|Gunn Diode=generates microwaves|OLED=organic layers that emit light|RGB LED=red, green and blue in one package|Bridge Rectifier=four diodes that turn AC into DC|JFET=voltage-controlled depletion transistor|IGBT=high-power switch with a MOS gate|Darlington Transistor=two transistors for high gain|UJT=used in simple oscillators|HEMT=very fast RF transistor|Digital Transistor=has built-in bias resistors|Dual-Gate MOSFET=two gates for RF mixing|GaN Transistor=fast, efficient power switch|LM386 Audio Amplifier=small speaker amplifier|NE5532 Audio IC=low-noise dual op-amp|CD4017 Decade Counter=steps through ten outputs|CD4026 Counter=drives a seven-segment display|74HC595 Shift Register=adds 8 outputs using 3 pins|ATmega328P=8-bit microcontroller on Arduino Uno|ATmega2560=8-bit microcontroller with many pins|ESP8266=microcontroller with Wi-Fi|ESP32=microcontroller with Wi-Fi and Bluetooth|STM32 Microcontroller=32-bit ARM family|PIC Microcontroller=Microchip microcontroller family|EEPROM IC=small non-volatile memory|SRAM IC=fast memory that needs power|DRAM IC=dense memory that needs refreshing|Flash Memory IC=block-erasable storage|ADC IC=converts analog to digital|DAC IC=converts digital to analog|RTC IC=keeps date and time|PWM Controller IC=controls power by pulse width|USB Controller IC=manages USB data|Motor Driver IC=drives motors from logic|Battery Management IC=monitors and protects cells|Voltage Reference IC=precise steady voltage|Audio Codec IC=converts audio both ways|Ethernet Controller IC=wired networking|LM317 Adjustable Regulator=positive output set by resistors|LM337 Adjustable Regulator=negative adjustable output|AMS1117 Regulator=low-dropout regulator|LM2596 Buck Converter IC=step-down switcher|PIR Motion Sensor=detects moving body heat|Ultrasonic Sensor=measures distance by echo time|Hall Effect Sensor=detects magnetic fields|Accelerometer=measures acceleration and tilt|Gyroscope=measures rotation rate|Magnetometer=measures magnetic direction|Load Cell=measures weight|Humidity Sensor=measures moisture in air|Gas Sensor=responds to certain gases|pH Sensor=measures acidity|Stepper Motor=moves in precise steps|Servo Motor=holds a commanded angle|Brushless DC Motor=electronically commutated|Optocoupler=passes signals by light for isolation|Crystal Oscillator=produces a precise clock|Quartz Crystal=resonator that sets frequency|Antenna=sends and receives radio waves|Bluetooth Module=short-range wireless|LoRa Module=long-range, low-data radio|RFID Reader=reads tags by radio|LCD Display=liquid crystals that filter light|Seven-Segment Display=shows digits|E-Paper Display=keeps an image without power|Multiplexer=selects one of many inputs|Demultiplexer=routes one input to many outputs|Logic Level Shifter=joins different logic voltages|Watchdog Timer=resets a stuck system').split('|').forEach(x=>{const[n,t]=x.split('=');ONE[n]=t});
+function guide(id,d){const f=FAM.find(x=>x[0].test(id)),sec=(t,b,o)=>'<details'+(o?' open':'')+'><summary><b>'+t+'</b></summary><p>'+b+'</p></details>';
+ return sec('What it does',ONE[id]?id+': '+ONE[id]+'.':d.info,1)+sec('How it works',f[1])+sec('Typical uses',f[2])+sec('Practical tip',f[3])+sec('In this simulator',(d.ref?'3D model only. It does not affect the circuit.':'Has a simplified working model.')+' Pins: '+d.pins.join(', ')+'.')}
+function show(){const p=chosen,id=p?p.id:D[tool]?tool:null,d=D[id];$('name').textContent=id||'Connection board';if(d)$('info').textContent=d.info+' Pins: '+d.pins.join(', ')+'.';
+ $('big').hidden=!d;if(d)$('big').src=thumb(id);$('more').innerHTML=d?guide(id,d):'';$('ctl').innerHTML='';if(p&&p.d.slider){const s=document.createElement('input');Object.assign(s,{type:'range',min:0,max:1,step:.01,value:p.k});s.oninput=()=>p.k=+s.value;$('ctl').append(p.d.slider,s)}}
+const boards=[];
+function spawnBoard(id){const g=new T.Group,n=D[id].board,w=n*.26+.4;add(box(w,.3,3.2),mat(0xf4f1e8),0,-.45,0,g);add(box(w-.3,.04,.2),mat(0xbbb8ac),0,-.28,0,g);for(let c=0;c<n;c++)[-1.3,-1.05,-.8,-.55,-.3,.3,.55,.8,1.05,1.3].forEach(z=>add(new T.BoxGeometry(.11,.04,.11),mat(0x2a2a2a),(c-(n-1)/2)*.26,-.29,z,g));text(id.split(' (')[0],0,.3,0,g);g.position.set((boards.length%3-1)*5,0,6+Math.floor(boards.length/3)*4);scene.add(g);boards.push(g)}
+function pick(t){if(D[t]&&D[t].board){spawnBoard(t);t='move'}tool=t;picks=[];chosen=null;marks.clear();document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===String(t||'sel')||(!t&&b.id=='sel')||((t=='del'||t=='move')&&b.id==t)));
+ $('hint').textContent=t=='move'?'Drag a part to move it. Drag the foot of one leg to move only that pin. Drag the board or empty space to slide the whole bench.':t=='del'?'Click a part to delete it.':t?`Click the hole for pin ${D[t].pins[0]}.`:'Drag to rotate, right-drag to slide the board, scroll to zoom, right-click for options.';show()}
+for(const c in CATS)$('cat').add(new Option(c));
+const seenIO=new IntersectionObserver(l=>l.forEach(e=>{if(e.isIntersecting){e.target.src=thumb(e.target.dataset.id);seenIO.unobserve(e.target)}}));
+function pal(){$('pal').innerHTML='';const q=$('find').value.trim().toLowerCase();(q?Object.keys(D).filter(n=>n.toLowerCase().includes(q)).slice(0,200):CATS[$('cat').value]).forEach(id=>{const b=document.createElement('button');const im=document.createElement('img');im.dataset.id=id;if(!D[id].board)seenIO.observe(im);im.alt='';b.append(im,id);b.dataset.t=id;b.onclick=()=>pick(id);$('pal').append(b)})}
+$('cat').onchange=pal;$('find').oninput=pal;pal();
+$('home').onclick=()=>{bat3d.position.set(-9.3,0,0);wireBattery();pan.set(0,0,0);th=.15;ph=.85;dist=22};$('top').onclick=()=>{pan.set(0,0,0);th=0;ph=.05;dist=22};$('move').onclick=()=>pick('move');$('sel').onclick=()=>pick(null);$('del').onclick=()=>pick('del');$('bat').onchange=e=>batt=+e.target.value;
+const clear=()=>{boards.splice(0).forEach(o=>scene.remove(o));[...parts].forEach(remove);V.fill(0);pick(null)};$('clr').onclick=clear;
+const at=(c,r)=>(c-1)*12+r;
+$('demo').onclick=()=>{clear();place('Jumper wire',[at(5,10),at(5,0)]);place('1 kΩ',[at(5,2),at(11,2)]);place('Red LED',[at(11,4),at(17,4)]);place('Toggle switch',[at(17,2),at(23,2)]).on=true;place('Jumper wire',[at(23,4),at(23,11)])};
+
+$('demo2').onclick=()=>{clear();$('bat').value=batt=9;place('555 timer',[at(9,1),at(12,1),at(15,1),at(18,1)]);place('Jumper wire',[at(9,3),at(12,3)]);place('10 kΩ',[at(15,10),at(15,0)]);place('100 kΩ',[at(15,2),at(12,2)]);place('Electrolytic 10 µF',[at(12,4),at(12,11)]);place('1 kΩ',[at(18,3),at(23,3)]);place('Red LED',[at(23,4),at(27,4)]);place('Jumper wire',[at(27,2),at(27,11)])};
+const trace=[];let seen=null;
+function scope(){const p=chosen,c=$('scope'),g=c.getContext('2d');if(p!==seen){trace.length=0;seen=p}c.hidden=!p;if(!p)return;trace.push(V[p.n[0]]-V[p.n.at(-1)]);if(trace.length>300)trace.shift();const m=Math.max(1,...trace.map(Math.abs));g.clearRect(0,0,300,90);g.fillStyle='#8fb';g.fillText('±'+m.toFixed(1)+' V',4,12);g.fillRect(0,45,300,.5);g.strokeStyle='#5f9';g.beginPath();trace.forEach((v,i)=>g[i?'lineTo':'moveTo'](i,45-v/m*40));g.stroke()}
+const aim=new T.Vector3(-.5,0,0),look=aim.clone(),cur={th:.15,ph:.85,d:34};
+const ghost=add(new T.TorusGeometry(.25,.05,8,32),new T.MeshBasicMaterial({color:0x33ffcc}),0,.15,0);ghost.rotation.x=Math.PI/2;ghost.visible=false;
+let th=.15,ph=.85,dist=22,held=null,grab=null,moved=0;const ptr=new Map,ray=new T.Raycaster;
+const hit=(e,l)=>{const r=view.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:1-(e.clientY-r.top)/r.height*2},cam);return ray.intersectObjects(l,true).find(h=>h.object.isMesh)};
+const holeAt=e=>{hit(e,[]);const q=ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),0),new T.Vector3);let best=-1,m=.5;if(q)holes.forEach((h,i)=>{const d=Math.hypot(h.position.x-q.x,h.position.z-q.z);if(d<m){m=d;best=i}});return best};
+function drag(e){if(grab.mod)return modDrag(e,grab);if(grab.bat){hit(e,[]);const q=ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),0),new T.Vector3);if(q){grab.bat.position.set(q.x,0,q.z);wireBattery()}return}
+ const to=holeAt(e);if(to<0||grab.from<0)return;const dc=Math.floor(to/12)-Math.floor(grab.from/12),dr=to%12-grab.from%12;
+ const next=grab.h.map((i,j)=>{if(grab.leg>=0)return j==grab.leg?to:i;const c=Math.floor(i/12)+dc,r=i%12,n=r<10&&to%12<10&&grab.from%12<10?r+dr:r;return c<0||c>29||n<0||(r<10&&n>9)?-1:c*12+n});
+ const p=grab.p;if(next.includes(-1)||new Set(next).size<next.length||String(next)==String(p.h))return;
+ const q=place(p.id,next,p.k);q.st=p.st;q.on=p.on;q.q=p.q;remove(p);grab.p=chosen=q;show()}
+const pan=new T.Vector3,box2=document.createElement('div');box2.hidden=true;box2.style.cssText='position:fixed;z-index:20;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:5px;display:none;gap:4px;box-shadow:0 8px 24px #0006';document.body.append(box2);
+const halo=add(new T.TorusGeometry(.9,.06,8,40),new T.MeshBasicMaterial({color:0xffaa00}),0,0,0);halo.rotation.x=Math.PI/2;halo.visible=false;
+const closeMenu=()=>box2.style.display='none';
+function menu(e){const h=hit(e,parts.map(p=>p.g)),p=h&&h.object.userData.part,home=()=>$('home').onclick();
+ const items=p?[['Select '+p.id,()=>{pick(null);chosen=p;show()}],['Move',()=>{pick('move');chosen=p;show()}],['Delete',()=>{remove(p);show()}]]:[['Select mode',()=>pick(null)],['Move mode',()=>pick('move')],['Delete mode',()=>pick('del')],['Reset view',home]];
+ if(p&&p.d.sw)items.push(['Switch on / off',()=>p.on=!p.on]);
+ box2.innerHTML='';items.forEach(([t,f])=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>{closeMenu();f()};box2.append(b)});
+ box2.hidden=false;box2.style.display='grid';box2.style.left=Math.max(4,Math.min(e.clientX,innerWidth-box2.offsetWidth-4))+'px';box2.style.top=Math.max(4,Math.min(e.clientY,innerHeight-box2.offsetHeight-4))+'px'}
+view.addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('pointerdown',e=>{if(!box2.contains(e.target))closeMenu()});addEventListener('scroll',closeMenu);
+addEventListener('keydown',e=>{if(e.key=='Escape'){closeMenu();pick(null)}else if((e.key=='Delete'||e.key=='Backspace')&&chosen&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){e.preventDefault();remove(chosen);show()}});
+const zoom=d=>dist=Math.max(7,Math.min(50,d));
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);ptr.set(e.pointerId,e);moved=ptr.size>1?99:0;if(e.button||e.shiftKey)return;if(!tool){const h=hit(e,parts.map(p=>p.g)),p=h&&h.object.userData.part;if(p&&p.d.push){p.on=true;held=p}}
+ if((!tool||tool=='move')&&ptr.size==1&&window.modGrab&&(grab=modGrab(e))){}else if(tool=='move'&&ptr.size==1&&hit(e,[bat3d,...boards])){let o=hit(e,[bat3d,...boards]).object;while(o.parent!=scene)o=o.parent;grab={bat:o}}else if(tool=='move'&&ptr.size==1){const h=hit(e,parts.map(p=>p.g));if(h){const p=h.object.userData.part,leg=h.point.y<.8?p.h.findIndex(i=>Math.hypot(holes[i].position.x-h.point.x,holes[i].position.z-h.point.z)<.45):-1;grab={p,h:p.h.slice(),leg,from:leg>=0?p.h[leg]:holeAt(e)};if(grab.from<0)grab.from=p.h[0]}}};
+view.onpointermove=e=>{const o=ptr.get(e.pointerId);ghost.visible=false;if(!o){const h=hit(e,D[tool]?holes:parts.map(p=>p.g));if(h&&D[tool]){ghost.position.copy(h.object.position);ghost.position.y=.15;ghost.visible=true}view.style.cursor=h?'pointer':'grab';return}const dx=e.clientX-o.clientX,dy=e.clientY-o.clientY;moved+=Math.abs(dx)+Math.abs(dy);if(grab&&ptr.size==1){if(moved>8)drag(e);ptr.set(e.pointerId,e);return}
+ if(ptr.size==2){const q=[...ptr.values()].find(p=>p.pointerId!=e.pointerId),L=a=>Math.hypot(a.clientX-q.clientX,a.clientY-q.clientY);zoom(dist*L(o)/L(e))}else if(e.buttons&6||e.shiftKey||tool=='move'){const k=dist*.0016;pan.x-=(dx*Math.cos(th)+dy*Math.sin(th))*k;pan.z-=(dy*Math.cos(th)-dx*Math.sin(th))*k}else{th-=dx*.008;ph=Math.max(.05,Math.min(1.45,ph-dy*.008))}ptr.set(e.pointerId,e)};
+view.onpointercancel=e=>{ptr.delete(e.pointerId);grab=null;if(held)held.on=false;held=null};
+view.onpointerup=e=>{view.onpointercancel(e);if(moved>8)return;if(e.button==2)return menu(e);if(e.button==2)return menu(e);if(e.button)return;if(tool=='del'){const h=hit(e,boards);if(h){let o=h.object;while(o.parent!=scene)o=o.parent;scene.remove(o);boards.splice(boards.indexOf(o),1);return}} if(D[tool]){const h=hit(e,holes);if(!h)return;const i=holes.indexOf(h.object);if(picks.includes(i))return;picks.push(i);add(new T.SphereGeometry(.16),mat(0xff8800),h.object.position.x,.15,h.object.position.z,marks);
+  const pins=D[tool].pins;if(picks.length<pins.length)$('hint').textContent=`Now click the hole for pin ${pins[picks.length]}.`;else{place(tool,picks);picks=[];marks.clear();$('hint').textContent='Placed. Add another, or choose Inspect.'}return}
+ const h=hit(e,parts.map(p=>p.g)),p=h&&h.object.userData.part;if(!p)return;if(tool=='del')return remove(p);chosen=p;if(p.d.sw&&!p.d.push&&!tool)p.on=!p.on;show()};
+view.addEventListener('wheel',e=>{e.preventDefault();zoom(dist+e.deltaY*.02)},{passive:false});
+const size=()=>{const w=view.clientWidth,h=view.clientHeight;ren.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()};new ResizeObserver(size).observe(view);size();
+pick(null);$('demo').onclick();
+let last=0,clock=0;
+(function loop(now=0){requestAnimationFrame(loop);const dt=Math.max(.001,Math.min((now-last)/1000,.05));last=now;clock+=dt;step(dt);
+ parts.forEach(p=>{p.dots.forEach(o=>{const i=p.amps[o.j],on=Math.abs(i)>2e-5;o.dot.visible=on;if(on){const t=(clock*Math.min(1.5,.2+Math.sqrt(Math.abs(i))*5))%1;o.dot.position.copy(o.c.getPoint(i>0?t:1-t))}});
+  if(p.d.led||p.d.lamp){const b=p.d.lamp?p.cur/.05:p.cur/.015,bad=p.d.led&&p.cur>.03;p.m.color.setHex(bad?0x333333:p.d.color).convertSRGBToLinear();p.m.emissive.setHex(p.d.color).convertSRGBToLinear();p.m.emissiveIntensity=bad?0:Math.min(b,1.2);const k=bad?0:Math.min(b,1.2);p.glow.material.opacity=k*.8;p.light.intensity=k*1.5}
+  if(p.fan)p.fan.rotation.y+=dt*p.cur*200;if(p.d.shake)p.body.position.x+=p.cur>.005?Math.sin(clock*90)*.015:0;if(p.d.sw&&p.knob)p.knob.rotation.z=p.on?-.5:.5});
+ scope();const p=chosen;$('live').textContent=p?`Voltage, pin ${p.d.pins[0]} to ${p.d.pins.at(-1)}: ${(V[p.n[0]]-V[p.n.at(-1)]).toFixed(2)} V\nCurrent: ${fmt(p.cur,'A')}${p.d.led&&p.cur>.03?'\nBurnt out: over 30 mA. Add a larger resistor.':''}${p.id.startsWith('Electrolytic')&&p.st<-1?'\nWarning: connected backwards.':''}`:'';
+ const k=matchMedia('(prefers-reduced-motion: reduce)').matches?1:1-Math.exp(-dt*9);cur.th+=(th-cur.th)*k;cur.ph+=(ph-cur.ph)*k;cur.d+=(dist-cur.d)*k;
+ aim.set(-.5,0,0).add(pan);grid.position.set(pan.x,-.75,pan.z);halo.visible=!!(chosen&&chosen.body);if(halo.visible){halo.position.copy(chosen.body.position);halo.position.y-=.45}look.lerp(aim,k);
+ const far=cur.d*Math.max(1,1.4/cam.aspect);cam.position.set(far*Math.sin(cur.th)*Math.sin(cur.ph),far*Math.cos(cur.ph),far*Math.cos(cur.th)*Math.sin(cur.ph)).add(look);cam.lookAt(look);ren.render(scene,cam)})();
+</script>
+<style>#explorer{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}#xv{height:340px;touch-action:none;border-radius:10px;background:radial-gradient(#5a6f99,#141d33)}.xg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin:10px 0}#explorer table{width:100%;border-collapse:collapse}#explorer td,#explorer th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}#explorer input,#explorer textarea{font:inherit;width:100%;margin:3px 0;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px}#xt{overflow-x:auto}</style>
+<section id="explorer"><h2>Part explorer</h2><p>Ratings and pinouts here are typical values from general knowledge and are <b>not verified</b>. Dimensions are approximate. Check the manufacturer’s datasheet before using any of them.</p>
+<div class="bar"><input id="xq" placeholder="Search name or package" style="width:220px"><select id="xa" aria-label="Part"></select><select id="xb" aria-label="Compare with"></select></div>
+<div class="xg"><div><div id="xv"></div><label>Exploded view (illustrative, not the real internal construction)<input id="xe" type="range" min="0" max="1" step="0.01" value="0"></label></div><div><div id="xs"></div><p><a id="xd" target="_blank" rel="noopener">Search for the manufacturer datasheet</a></p><b>Pins (tap one)</b><div id="xp" class="bar"></div><p id="xf"></p></div></div>
+<div id="xt"></div>
+<details><summary>Add your own part (saved only in this browser)</summary><input id="an" placeholder="Name"><input id="ap" placeholder="Package: TO-92, TO-220, DIP-8, DIP-14, SOIC-8, QFN-16, BGA-64"><textarea id="ai" placeholder="Pins, comma separated"></textarea><textarea id="ar" placeholder="Ratings or notes"></textarea><button id="as">Save part</button> <button id="ax">Delete selected custom part</button></details></section>
+<script>
+'use strict';
+{
+const P=(n,pk,sym,pins,spec)=>({n,pk,sym,pins:pins?pins.split(','):[],spec});
+const base=[
+P('1N4148','DO-35','diode','Anode,Cathode (band)','Reverse voltage 100 V; Forward current 200 mA; Recovery about 4 ns'),
+P('1N4007','DO-41','diode','Anode,Cathode (band)','Reverse voltage 1000 V; Forward current 1 A; Forward drop up to 1.1 V'),
+P('BC547','TO-92','npn','Collector,Base,Emitter','Vceo 45 V; Ic 100 mA; Power 500 mW'),
+P('PN2222A','TO-92','npn','Emitter,Base,Collector','Vceo 40 V; Ic 600 mA; Power 625 mW'),
+P('IRF540N','TO-220','mos','Gate,Drain,Source','Vds 100 V; Id 33 A; Rds(on) 44 mΩ'),
+P('NE555','DIP-8','ic','GND,TRIG,OUT,RESET,CTRL,THRES,DISCH,VCC','Supply 4.5 to 16 V; Output 200 mA'),
+P('LM358','DIP-8','op','OUT1,IN1−,IN1+,GND,IN2+,IN2−,OUT2,VCC','Supply 3 to 32 V; Bandwidth about 1 MHz'),
+P('LM7805','TO-220','reg','Input,Ground,Output','Output 5 V; Current about 1 A; Input up to 35 V'),
+P('LM317','TO-220','reg','Adjust,Output,Input','Output 1.25 to 37 V; Current 1.5 A'),
+P('74HC00','DIP-14','ic','1A,1B,1Y,2A,2B,2Y,GND,3Y,3A,3B,4Y,4A,4B,VCC','Supply 2 to 6 V; Four 2-input NAND gates'),
+P('SOIC-8 package','SOIC-8','ic','1,2,3,4,5,6,7,8',''),P('QFN-16 package','QFN-16','ic','1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16',''),P('BGA-64 package','BGA-64','ic','','')];
+const DIM={'DO-35':'body about 3.8 × 1.8 mm','DO-41':'body about 5 × 2.7 mm','TO-92':'about 4.8 × 3.8 × 4.8 mm','TO-220':'body about 10 × 4.5 × 15 mm','DIP-8':'about 9.6 × 6.4 × 3.3 mm','DIP-14':'about 19.3 × 6.4 × 3.3 mm','SOIC-8':'about 4.9 × 3.9 × 1.5 mm','QFN-16':'commonly 3 × 3 mm; varies','BGA-64':'varies widely'};
+const sym={diode:'M5 30H40M40 12V48L70 30L40 12M70 12V48M70 30H115',npn:'M5 30H45M45 10V50M45 22L80 5M45 38L80 55M80 55L66 54M80 55L74 43',mos:'M5 45H40V15M50 12V48M50 17H80V5M50 43H80V55M50 30H80V43',ic:'M30 5H90V55H30ZM10 15H30M10 30H30M10 45H30M90 15H110M90 30H110M90 45H110',op:'M35 5L95 30L35 55ZM10 18H35M10 42H35M95 30H115',reg:'M30 10H90V45H30ZM5 27H30M90 27H115M60 45V60'};
+let mine=[];try{mine=JSON.parse(localStorage.getItem('myparts'))||[]}catch(e){}
+let all,a,pins=[],layers=[],g;
+const v=$('xv'),r=new T.WebGLRenderer({antialias:true,alpha:true}),sc=new T.Scene,c=new T.PerspectiveCamera(35,1,.1,100);v.append(r.domElement);r.setPixelRatio(Math.min(devicePixelRatio,2));sc.add(new T.HemisphereLight(0xffffff,0x445066,1.1));const l=new T.DirectionalLight(0xffffff,.7);l.position.set(4,6,5);sc.add(l);c.position.set(0,6,9);c.lookAt(0,0,0);
+const m=(col)=>new T.MeshStandardMaterial({color:col,roughness:.4,metalness:.3});
+function build(){if(g)sc.remove(g);g=new T.Group;sc.add(g);pins=[];layers=[];const pk=a.pk.toUpperCase(),n=a.pins.length,layer=h=>{const q=new T.Group;g.add(q);layers.push([q,h]);return q},cap=layer(1.8),die=layer(.8),frame=layer(-.6);
+ const pin=(x,y,z,w,h,d,i)=>{const o=add(box(w,h,d),m(0xc9ced3),x,y,z,frame);o.userData.i=i;pins[i]=o};
+ add(box(1,.12,.8),m(0x6677aa),0,.05,0,die);for(let i=-2;i<3;i++)add(box(.04,.04,1),m(0xe8c04a),i*.18,.16,0,die);
+ if(pk.startsWith('DO')){const big=pk=='DO-41';const q=add(cyl(big?.8:.55,2.4),m(big?0x222222:0xc4502e),0,0,0,cap);q.rotation.z=Math.PI/2;add(cyl(big?.82:.57,.25),m(0xdddddd),0,0,0,q).position.y=-.8;pin(-2.4,0,0,2.4,.12,.12,0);pin(2.4,0,0,2.4,.12,.12,1)}
+ else if(pk=='TO-92'||pk=='TO-220'){const t=pk=='TO-220';add(box(t?3:2.2,1.1,t?2.2:1.6),m(0x222428),0,.3,0,cap);if(t)add(box(3,.3,1.4),m(0xb8bdc2),0,0,-1.7,frame);for(let i=0;i<n;i++)pin((i-(n-1)/2)*.75,0,(t?1.1:.8)+1,.2,.15,2,i)}
+ else{const bga=pk.startsWith('BGA'),quad=pk.startsWith('QFN'),half=quad?4:Math.ceil(n/2),len=bga||quad?3:Math.max(2.4,half*.65);add(box(len,.8,bga||quad?3:2),m(0x1c1d21),0,.35,0,cap);add(cyl(.12,.03),m(0xdddddd),-len/2+.3,.77,bga||quad?-1.1:.65,cap);
+  if(bga)for(let i=0;i<64;i++)add(new T.SphereGeometry(.13,10,8),m(0xc9ced3),(i%8-3.5)*.35,-.1,(Math.floor(i/8)-3.5)*.35,frame);
+  else for(let i=0;i<n;i++){if(quad){const s=i>>2,k=(i%4-1.5)*.55,p=[[-1.5,k],[k,1.5],[1.5,-k],[-k,-1.5]][s];pin(p[0],0,p[1],s%2?.25:.4,.12,s%2?.4:.25,i)}else{const low=i<half,k=low?i:n-1-i;pin((k-(half-1)/2)*.65,-.05,low?1.3:-1.3,.25,.18,.7,i)}}}
+}
+const row=(k,x,y)=>{const t=document.createElement('tr');[k,x,y].forEach(s=>{if(s===undefined)return;const d=document.createElement('td');d.textContent=s;t.append(d)});return t};
+function show(){a=all[$('xa').value]||all[0];const b=all[$('xb').value];build();
+ $('xs').innerHTML=sym[a.sym]?'<svg viewBox="0 0 120 60" width="180" role="img" aria-label="Simplified circuit symbol"><path d="'+sym[a.sym]+'" fill="none" stroke="currentColor" stroke-width="2"/></svg>':'';
+ $('xd').href='https://www.google.com/search?q='+encodeURIComponent(a.n+' datasheet manufacturer');
+ $('xp').innerHTML='';$('xf').textContent='';a.pins.forEach((p,i)=>{const q=document.createElement('button');q.textContent=(i+1)+'. '+p;q.onclick=()=>light(i);$('xp').append(q)});
+ const t=document.createElement('table'),f=x=>[x.pk,DIM[x.pk.toUpperCase()]||'not listed',x.pins.length||'not listed',x.spec||'not listed',x.own?'Your entry, unverified':'Unverified'],A=f(a),B=b&&f(b);t.append(row('',a.n,b?b.n:undefined));['Package','Dimensions','Pins','Ratings','Status'].forEach((k,i)=>t.append(row(k,A[i],B?B[i]:undefined)));$('xt').replaceChildren(t)}
+function light(i){pins.forEach((p,j)=>p&&p.material.color.setHex(i==j?0xff7700:0xc9ced3));$('xf').textContent='Pin '+(i+1)+': '+a.pins[i]}
+function list(){all=base.concat(mine);const q=$('xq').value.toLowerCase();$('xa').innerHTML='';$('xb').innerHTML='';$('xb').add(new Option('Compare with…',''));all.forEach((p,i)=>{$('xb').add(new Option(p.n,i));if((p.n+' '+p.pk).toLowerCase().includes(q))$('xa').add(new Option(p.n,i))});show()}
+$('xq').oninput=list;$('xa').onchange=$('xb').onchange=show;
+const save=()=>{try{localStorage.setItem('myparts',JSON.stringify(mine))}catch(e){}};
+$('as').onclick=()=>{const n=$('an').value.trim();if(!n)return;mine.push({n,pk:$('ap').value.trim()||'DIP-8',pins:$('ai').value.split(',').map(s=>s.trim()).filter(Boolean),spec:$('ar').value,own:1});save();$('xq').value='';list();$('xa').value=all.length-1;show()};
+$('ax').onclick=()=>{const i=$('xa').value-base.length;if(i>=0){mine.splice(i,1);save();list()}};
+let drag,ry=.5,rx=0;const ray=new T.Raycaster;
+v.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,m:0};v.setPointerCapture(e.pointerId)};
+v.onpointermove=e=>{if(!drag)return;ry+=(e.clientX-drag.x)*.01;rx+=(e.clientY-drag.y)*.01;drag.m+=Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y);drag.x=e.clientX;drag.y=e.clientY};
+v.onpointerup=e=>{if(drag&&drag.m<8){const q=v.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-q.left)/q.width*2-1,y:1-(e.clientY-q.top)/q.height*2},c);const h=ray.intersectObjects(pins.filter(Boolean))[0];if(h&&a.pins[h.object.userData.i])light(h.object.userData.i)}drag=null};
+v.onpointercancel=()=>drag=null;
+v.addEventListener('wheel',e=>{e.preventDefault();c.position.setLength(Math.max(6,Math.min(25,c.position.length()+e.deltaY*.01)))},{passive:false});
+new ResizeObserver(()=>{r.setSize(v.clientWidth,v.clientHeight);c.aspect=v.clientWidth/v.clientHeight;c.updateProjectionMatrix()}).observe(v);
+list();
+(function f(){requestAnimationFrame(f);g.rotation.set(rx,ry,0);layers.forEach(([q,h])=>q.position.y=h*$('xe').value);r.render(sc,c)})();
+}
+</script><style>#kb{width:min(860px,96vw);max-height:90vh;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px}#kb button,#ks select,#ks input{font:inherit}#kt{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}#kt [aria-selected=true]{outline:2px solid var(--cu)}#kb td{border-bottom:1px solid var(--line);padding:4px 8px;vertical-align:top}#kb svg{max-width:100%;height:auto}#ks{margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}#ks button{margin:2px}</style>
+<section id="ks"><h2>Component encyclopedia</h2><input id="kq" type="search" placeholder="Name, part number, application, spec"> <select id="ky" aria-label="Type"></select> <select id="kp" aria-label="Pin count"></select> <select id="kk" aria-label="Package"></select><p id="kn"></p><div id="kr"></div></section>
+<dialog id="kb"><button id="kx">Close</button><h2 id="kh"></h2><div id="kt" role="tablist"></div><div id="kc"></div><p id="kl"></p></dialog>
+<script>
+'use strict';
+(()=>{
+const q=i=>document.getElementById(i),E=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';'),NA='Unavailable: check the datasheet';
+/* type: match, spec names, principle, steps, construction, equations, uses, pros, cons, test, faults, safety, alternatives */
+const T0=(k,m,sp,w,st,con,eq,use,pro,lim,test,flt,safe,alt)=>({k,m,sp,w,st,con,eq,use,pro,lim,test,flt,safe,alt});
+const TY=[
+T0('LED',/\bLED\b/i,'Forward voltage,Operating current,Maximum current,Wavelength,Colour,Brightness','Carriers recombine in a junction and emit light.','Forward bias the junction|Electrons meet holes|Energy leaves as light','Lens|Semiconductor die|Lead frame','R = (Vs − Vf) / I','Indicators, lighting','Efficient and long lived','Needs current limiting; low reverse voltage','Diode mode: one direction shows a voltage drop and may glow faintly.','Dark: check polarity and resistor.','Do not stare into bright or laser-like sources.','Same colour, Vf and current rating'),
+T0('Battery',/battery|cell\b|AA|18650|CR2032/i,'Chemistry,Nominal voltage,Capacity,Discharge rate,Charging','Chemical reactions drive electrons through the external circuit.','Reaction at anode frees electrons|Electrons flow through the load|Ions move through the electrolyte','Terminals|Electrodes and separator|Electrolyte|Case','Runtime (h) ≈ capacity (Ah) / load (A)','Portable power','Portable supply','Finite capacity; voltage sags','Measure DC volts, ideally under load.','Low voltage under load: discharged or worn.','Never short, crush or charge a non-rechargeable cell.','Same chemistry, voltage and size'),
+T0('MOSFET',/MOSFET|IGBT|JFET|FET\b|IRF/i,'Gate threshold voltage,Drain current,RDS(on),Gate charge,Maximum drain voltage,Safe operating area','Gate voltage controls a conducting channel.','Charge the gate|A channel forms or narrows|Current flows drain to source','Gate|Oxide or junction|Channel|Substrate','P = I² × RDS(on); I(gate) ≈ Qg / t','Switching, motor drive, converters','Fast, little gate current','Static sensitive; gate charge limits speed','Discharge gate, then diode-test the body diode. Type-dependent.','Hot: gate not fully driven. Always on: shorted or floating gate.','Use ESD care and flyback protection.','Match channel type, voltage, current and pinout'),
+T0('Transistor',/transistor|NPN|PNP|BJT|BC5|2222|SCR|TRIAC/i,'Collector current,Base current,Gain (hFE),Maximum collector voltage,Switching speed','A small control current governs a larger one (thyristors latch).','Bias the base|Carriers cross the thin base|Collector current follows (cutoff, active, saturation)','Emitter|Base|Collector','Ic ≈ hFE × Ib (active region)','Switches, amplifiers','Cheap and versatile','Gain varies; needs a base resistor','Diode-test base to emitter and base to collector.','No switching: check pin order and base resistor.','Stay within current and power limits.','Same polarity, ratings and pin order'),
+T0('Diode',/diode|rectifier|1N4|zener|schottky/i,'Forward voltage,Reverse voltage,Forward current,Reverse leakage,Breakdown voltage','A junction conducts mainly from anode to cathode.','Forward bias lowers the barrier|Current flows|Reverse bias blocks until breakdown','P-type region|Junction|N-type region','P = Vf × If','Rectification, clamping, protection','Simple one-way conduction','Voltage drop and leakage','Diode mode: conducts one way only (out of circuit).','Reads both ways: shorted. Neither: open.','Band marks cathode.','Equal or higher voltage and current, similar speed'),
+T0('Capacitor',/capacitor|µF|nF|pF/i,'Capacitance,Voltage rating,Tolerance,ESR,Polarity','Stores charge on plates separated by a dielectric.','Voltage moves charge onto plates|An electric field stores energy|It discharges through the load','Plate|Dielectric|Plate','Q = C × V; τ = R × C; E = ½CV²','Smoothing, timing, coupling','Fast charge and discharge','Leakage, ESR, limited voltage','Discharge first, then use capacitance mode.','Bulging or low value: replace.','Discharge safely; respect polarity.','Same capacitance, equal or higher voltage, suitable type'),
+T0('Inductor',/inductor|choke|transformer|coil|µH|mH/i,'Inductance,Saturation current,DC resistance,Core,Tolerance','Current builds a magnetic field that opposes change.','Current rises|Field stores energy|Field collapses and induces voltage','Winding|Core|Terminals','V = L × di/dt; E = ½LI²','Filters, converters','Stores energy, smooths current','Saturation, winding loss','Measure winding continuity; use an LCR meter for L.','Open reading: broken winding.','Switching off can make voltage spikes.','Same L, current rating and DCR'),
+T0('Resistor',/resist|Ω|potentio|rheostat|thermistor|varistor|LDR/i,'Resistance,Tolerance,Power rating,Maximum voltage','Opposes current and turns energy into heat.','Voltage is applied|Carriers collide in the element|Heat is released','End caps|Resistive element|Coating','V = I × R; P = I² × R','Current limiting, dividers, sensing','Simple and stable','Heating, tolerance, noise','Measure resistance with power off and one leg lifted.','Open or far off value: replace.','Leave power margin.','Same value, equal or better tolerance and wattage'),
+T0('IC',/IC\b|gate|op-amp|timer|regulator|counter|register|74|LM\d|CD4/i,'Supply voltage,Output current,Logic function or gain,Propagation delay or bandwidth','Many components integrated on one die perform a function.','Power the supply pins|Inputs are processed|Outputs drive the next stage','Package|Bond wires|Silicon die|Lead frame','Depends on the device; see datasheet','Timing, logic, amplification, regulation','Compact and repeatable','Fixed limits; needs decoupling','Power off: check shorts. Power on: check supply, then signals.','No output: check supply, ground, pin 1 and floating inputs.','Use ESD care.','Same part number family; verify pinout'),
+T0('Motor',/motor|servo|solenoid|fan/i,'Operating voltage,Current,Stall current,Torque,Speed,Control method','Magnetic forces on current-carrying windings make motion.','Current energises windings|Fields interact|Rotor or plunger moves','Stator|Winding|Rotor|Shaft','P(in) = V × I','Robotics, pumps, cooling','Direct motion','Start current, noise, wear','Check winding continuity and free rotation.','Hums only: jammed or weak supply.','Use a driver and flyback path.','Match voltage, current, torque, mounting'),
+T0('Sensor',/sensor|meter|gauge|photo|hall/i,'Measurement range,Sensitivity,Output type,Accuracy,Interface,Calibration','A physical change alters an electrical signal.','Sense the quantity|Condition the signal|Output a reading','Sensing element|Signal conditioning|Terminals','Depends on the sensing law','Measurement, automation','Enables monitoring','Drift and noise','Compare output with a known reference.','Erratic: check supply, wiring and calibration.','Check supply voltage first.','Same range, output and interface'),
+T0('Switch or protection',/switch|relay|button|fuse|breaker/i,'Contact voltage,Contact current,Coil or trip rating,Type','Contacts or an element make or break a path.','Actuate or overload|Contacts move or element opens|Circuit changes state','Actuator or coil|Contacts or element|Terminals','Coil I = V / R','Control and protection','Clear on/off action','Wear, bounce, arcing','Continuity test in each state.','No continuity when closed: worn or blown.','Never up-rate a fuse; isolate mains.','Same ratings and contact arrangement'),
+T0('General',/./,'Operating voltage,Current,Package','See the description and datasheet.','Connect as specified|Power it|Verify behaviour','Body|Internal element|Terminals','Not applicable','See description','See datasheet','See datasheet','Inspect, then check continuity with power off.','Check wiring and supply.','Follow the datasheet.','Verify function, ratings and pinout')];
+/* typical values, not verified against a datasheet */
+const KN={'1N4148':['Reverse voltage=100 V','Forward current=200 mA'],'1N4007':['Reverse voltage=1000 V','Forward current=1 A','Forward voltage=up to 1.1 V'],'BC547':['Maximum collector voltage=45 V','Collector current=100 mA'],'2222':['Maximum collector voltage=40 V','Collector current=600 mA'],'IRF540N':['Maximum drain voltage=100 V','Drain current=33 A','RDS(on)=44 mΩ'],'555':['Supply voltage=4.5 to 16 V','Output current=200 mA'],'LM358':['Supply voltage=3 to 32 V'],'7805':['Supply voltage=about 7 to 35 V in','Output current=about 1 A']};
+const C=['black','brown','red','orange','yellow','green','blue','violet','grey','white'];
+function bands(n){const m=n.match(/([\d.]+)\s*([kM]?)Ω/);if(!m)return'';let v=m[1]*({k:1e3,M:1e6}[m[2]]||1);if(v<1)return'';let e=Math.floor(Math.log10(v))-1,d=Math.round(v/10**e);if(Math.abs(d*10**e-v)>v*1e-6)return'Needs 5 or 6 bands';const x=e===-1?'gold':C[e];return x?C[Math.floor(d/10)]+', '+C[d%10]+', '+x+' (plus tolerance band)':''}
+const cat={};Object.entries(CATS).forEach(([c,a])=>a.forEach(n=>cat[n]=cat[n]||c.replace('All: ','')));
+const type=n=>TY.find(t=>t.m.test(n))||TY.find(t=>t.m.test(cat[n]))||TY.at(-1);
+const pk=n=>(n.match(/0603|0805|1206|TO-\d+|DIP-\d+/)||[''])[0]||'Not specified';
+const tbl=r=>'<table>'+r.map(x=>'<tr><td>'+E(x[0])+'</td><td>'+E(x[1])+'</td></tr>').join('')+'</table>';
+const boxes=a=>'<svg viewBox="0 0 300 '+a.length*42+'" width="300">'+a.map((s,i)=>'<rect x="20" y="'+(i*42+4)+'" width="260" height="34" rx="5" fill="none" stroke="currentColor"/><text x="150" y="'+(i*42+26)+'" text-anchor="middle" fill="currentColor">'+E(s)+'</text>').join('')+'</svg>';
+const SYM={Resistor:'M0 30H30l5-10 10 20 10-20 10 20 10-20 5 10H120',Capacitor:'M0 30H52M52 8V52M68 8V52M68 30H120',Diode:'M0 30H40M40 12V48L75 30 40 12M75 12V48M75 30H120',LED:'M0 30H40M40 12V48L75 30 40 12M75 12V48M75 30H120M62 14l12-12M76 16l12-12',Inductor:'M0 30H20a10 10 0 0 1 20 0a10 10 0 0 1 20 0a10 10 0 0 1 20 0a10 10 0 0 1 20 0H120',Battery:'M0 30H52M52 8V52M68 18V42M68 30H120',Transistor:'M0 30H45M45 10V50M45 22L85 4M45 38L85 56',MOSFET:'M0 48H40V12M52 12V48M52 17H85V2M52 43H85V58',Motor:'M0 30H35a25 25 0 1 0 50 0a25 25 0 1 0-50 0M85 30H120M48 40V20l12 14 12-14v20'};
+const TABS='Overview,Working Principle,Specifications,Pinout,Internal Construction,Circuit Symbol,Applications,Calculations,Testing,Troubleshooting,Alternatives,Datasheet'.split(',');
+let cur,tab=0;
+function page(){const n=cur,d=D[n],t=type(n),kn=Object.entries(KN).find(([k])=>n.includes(k)),known=Object.fromEntries(kn?kn[1].map(s=>s.split('=')):[]),b=t.k==='Resistor'?bands(n):'',val=(n.match(/[\d.]+\s*(Ω|kΩ|MΩ|pF|nF|µF|µH|mH|V|W)(?![A-Za-z])/g)||[]).join(', ');
+const h=[
+()=>tbl([['Name',n],['Category',cat[n]],['Type',t.k],['Description',d.info],['Value in name',val||'None'],['History','Unavailable'],['Simulation',d.ref?'Reference only (not simulated)':'Simplified model']]),
+()=>'<p>'+t.w+'</p><ol>'+t.st.split('|').map(s=>'<li>'+s+'</li>').join('')+'</ol><p>Advanced: '+E(t.eq)+'. Real parts add tolerance, temperature and parasitic effects.</p>',
+()=>tbl([...new Set([...t.sp.split(','),'Operating temperature','Frequency range','Dimensions','Material'])].map(k=>[k,known[k]?known[k]+' (typical, unverified)':NA]).concat([['Package',pk(n)],['Value in name',val||'None']],b?[['Colour code',b]]:[])),
+()=>tbl(d.pins.map((p,i)=>['Pin '+(i+1),p]))+boxes(d.pins.map((p,i)=>(i+1)+': '+p))+'<p>This is the simulator’s pin order. Real packages vary: confirm with the datasheet.</p>',
+()=>boxes(t.con.split('|'))+'<p>Illustrative, not to scale.</p>',
+()=>SYM[t.k]?'<svg viewBox="0 0 120 60" width="240"><path d="'+SYM[t.k]+'" fill="none" stroke="currentColor" stroke-width="2"/></svg><p>Generic family symbol.</p>':'<p>No symbol available for this entry yet.</p>',
+()=>tbl([['Uses',t.use],['Advantages',t.pro],['Limitations',t.lim]]),
+()=>'<p>'+E(t.eq)+'</p>'+(t.k==='LED'?'<p>Example: 9 V supply, 2 V LED, 10 mA: R = 700 Ω (use 680 Ω or 750 Ω).</p>':t.k==='Capacitor'?'<p>Example: 10 kΩ with 100 µF: τ = 1 s.</p>':t.k==='Resistor'?'<p>Example: 9 V across 1 kΩ: I = 9 mA, P = 81 mW.</p>':''),
+()=>'<p>'+t.test+'</p><p><b>Safety:</b> '+t.safe+'</p>',
+()=>'<p>'+t.flt+'</p><p>Common mistakes: wrong pin order, exceeding ratings, testing while powered.</p>',
+()=>'<p>'+t.alt+'.</p>',
+()=>'<p><a target="_blank" rel="noopener" href="https://www.google.com/search?q='+encodeURIComponent(n+' datasheet')+'">Search for a datasheet</a></p>'+tbl([['Manufacturer','Unavailable (depends on the part bought)'],['Source','General electronics knowledge'],['Status','Not verified']])];
+q('kh').textContent=n;q('kc').innerHTML=h[tab]();[...q('kt').children].forEach((x,i)=>x.setAttribute('aria-selected',i===tab))}
+TABS.forEach((s,i)=>{const b=document.createElement('button');b.textContent=s;b.setAttribute('role','tab');b.onclick=()=>{tab=i;page()};q('kt').append(b)});
+const open=n=>{cur=n;tab=0;page();q('kb').showModal()};q('kx').onclick=()=>q('kb').close();
+const all=Object.keys(D),fill=(id,l,a)=>[l,...a].forEach((x,i)=>q(id).add(new Option(x,i?x:'')));
+fill('ky','All types',TY.map(t=>t.k));fill('kp','Any pins',[...new Set(all.map(n=>D[n].pins.length))].sort((a,b)=>a-b));fill('kk','Any package',[...new Set(all.map(pk))].sort());
+const hay=all.map(n=>{const t=type(n);return[n,cat[n],t.k,t.use,t.sp,pk(n),D[n].info].join(' ').toLowerCase()});
+function find(){const w=q('kq').value.toLowerCase().split(/\s+/),y=q('ky').value,p=q('kp').value,k=q('kk').value,r=all.filter((n,i)=>w.every(x=>hay[i].includes(x))&&(!y||type(n).k===y)&&(!p||D[n].pins.length==p)&&(!k||pk(n)===k));q('kn').textContent=r.length+' matches'+(r.length>40?', showing 40':'');q('kr').replaceChildren(...r.slice(0,40).map(n=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>open(n);return b}))}
+['kq','ky','kp','kk'].forEach(i=>q(i).oninput=find);find();
+const btn=document.createElement('button');btn.textContent='Open full details';btn.hidden=true;q('more').before(btn);
+const sel=()=>chosen?chosen.id:D[tool]?tool:null;btn.onclick=()=>sel()&&open(sel());
+const pw=document.createElement('p');q('live').after(pw);
+setInterval(()=>{btn.hidden=!sel();const p=chosen;if(!p||p.d.ref){pw.textContent=p?'Reference model: no simulated readings.':'';return}const v=Math.abs(V[p.n[0]]-V[p.n.at(-1)]),i=Math.abs(p.cur);pw.textContent=p.d.pins.length===2?'Simulated power: '+fmt(v*i,'W')+(i>1e-9?' · V/I: '+fmt(v/i,'Ω'):''):''},300);
+})();
+</script>
+<script>
+'use strict';
+(()=>{
+const b=document.createElement('button'),msg=document.createElement('p');b.textContent='Connect to battery (red +, black −)';b.hidden=true;document.getElementById('more').before(b,msg);
+let last=null;
+setInterval(()=>{b.hidden=!chosen||chosen.d.shape==='wire';if(chosen!==last){last=chosen;const p=chosen;msg.textContent=p&&p.d.pins.length===2&&p.d.shape!=='wire'?'Red (+) → '+p.d.pins[ends(p)[0]]+', black (−) → '+p.d.pins[ends(p)[1]]:''}},300);
+function ends(p){let a=p.d.pins.findIndex(x=>x==='+'||x==='anode');if(a<0)a=0;return[a,a?0:1]}
+const used=()=>new Set(parts.flatMap(q=>q.h));
+const freeHole=(n,u)=>holes.findIndex((h,i)=>h.userData.n===n&&!u.has(i));
+b.onclick=()=>{const p=chosen;if(!p)return;const d=p.d,say=t=>msg.textContent=t;
+if(d.pins.length!==2)return say('This part has '+d.pins.length+' pins ('+d.pins.join(', ')+'). It needs its own circuit, so wire it by hand.');
+if(d.sw||/ammeter/i.test(p.id)||/^(Batteries|Sources)$/.test(Object.keys(CATS).find(c=>CATS[c].includes(p.id))))return say('Not connected: wiring this straight across the battery could short it or make two supplies fight.');
+if(parts.includes(p.link))return say('Already connected.');
+const [a,z]=ends(p);let plus=p.n[a];const minus=p.n[z];
+if(plus>61||minus>61)return say('This part is wired to a module: connect it by hand.');
+if(plus===minus||plus<2||minus<2)return say('Move the two pins into two different columns, off the power rails.');
+const u=used(),need=d.pins[a]==='anode'||d.l;let r=null;
+if(need){const res=Object.keys(D).find(k=>k==='470 Ω');const taken=new Set(parts.flatMap(q=>q.n));let c=0;while(c<30&&taken.has(2+c))c++;const h1=freeHole(plus,u),h2=freeHole(2+c,u);if(!res||c>29||h1<0||h2<0)return say('No free space for the series resistor.');r=[res,[h2,h1]];plus=2+c}
+if(r){place(r[0],r[1]);}
+const v=used(),f1=freeHole(plus,v),f2=freeHole(minus,v);if(f1<0||f2<0)return say('No free hole in that column.');
+const col=i=>Math.floor(i/12);
+p.link=place('Red male-female jumper',[col(f1)*12+10,f1]);place('Black male-female jumper',[col(f2)*12+11,f2]);
+say('Connected: red to '+d.pins[a]+', black to '+d.pins[z]+(need?', with a 470 Ω series resistor.':'.')+(d.ref?' Reference model: it will not operate.':''))};
+})();
+</script>
+<section id="om0" style="margin:8px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel)"><b>Off-board modules</b> (tap to add or remove; drag a module body to move it)<div id="obar"></div><p><label>GPIO output <select id="og"><option value="0">Low</option><option value="1">High</option><option value="2">Blink (1 s)</option></select></label> <label>Power from <select id="os"></select></label> <label>to <select id="ot"><option value="">selected board part</option></select></label> <button id="oc">Connect red and black wires</button></p><p id="om" role="status"></p><p id="oi"></p></section>
+<script>
+'use strict';
+(()=>{
+const q=i=>document.getElementById(i),mods={},slots=[];
+/* key: title, colour, pins, ground pin, supplies {pin:[volts,ohms]}, outputs {pin:volts}, pin limit A, load ohms */
+const M={
+pi:['Raspberry Pi',0x1f7a3a,'3V3,5V,GND,GPIO17,GPIO27',2,{0:[3.3,1],1:[5,.5]},{3:3.3,4:3.3},.016],
+uno:['Arduino Uno',0x00707a,'5V,3V3,GND,D13,D8',2,{0:[5,.5],1:[3.3,5]},{3:5,4:5},.02],
+esp:['ESP32 board',0x222222,'3V3,GND,GPIO2,GPIO4',1,{0:[3.3,1]},{2:3.3,3:3.3},.02],
+pico:['Raspberry Pi Pico',0x157a4a,'VBUS,3V3,GND,GP15',2,{0:[5,.5],1:[3.3,1]},{3:3.3},.012],
+b9:['9 V battery',0x2a2a30,'+,−',1,{0:[9,2]}],
+aa:['4×AA pack',0x333333,'+,−',1,{0:[6,1]}],
+li:['Li-ion 18650',0x1f5fbf,'+,−',1,{0:[3.7,.2]}],
+usb:['USB 5 V supply',0xdddddd,'+,−',1,{0:[5,.3]}],
+ad:['12 V adapter',0x111111,'+,−',1,{0:[12,.3]}],
+mot:['DC motor',0xaab0b8,'M+,M−',1,{},{},0,30],
+buz:['Active buzzer',0x151515,'+,−',1,{},{},0,300],
+lmp:['Lamp',0xffcc44,'L1,L2',1,{},{},0,100]};
+const bar=q('obar');
+function build(k){const [title,color,names]=M[k],list=names.split(','),g=new T.Group,d=list.length*.6+.3;scene.add(g);
+const body=add(box(2.6,.3,d),mat(color),.2,.15,0,g);let part=null;
+if(k==='mot'){const c=add(new T.CylinderGeometry(.6,.6,1.4,24),mat(color),.3,.9,0,g);c.rotation.z=Math.PI/2;part=add(box(.12,.12,1),mat(0xffaa00),1.2,.9,0,g)}
+else if(k==='buz')add(new T.CylinderGeometry(.6,.6,.6,24),mat(0x151515),.3,.6,0,g);
+else if(k==='lmp')part=add(new T.SphereGeometry(.6,24,16),mat(color),.3,.9,0,g);
+else if(M[k][3]!==undefined&&list.length>2){add(box(.9,.2,.9),mat(0x15171a),.3,.4,0,g);add(box(.6,.4,.7),shine(0xc9ced3),1.3,.45,0,g)}
+text(title,.3,1.4,-d/2,g);
+const m={g,part,list,on:false,ix:[],nodes:[],pins:[],labels:[]};
+list.forEach(n=>{const h=add(box(.4,.3,.4),shine(0xe8c04a),0,-99,99),node=V.length;V.push(0);h.userData={n:node};m.ix.push(holes.length);m.nodes.push(node);holes.push(h);m.pins.push(h);const t=new T.Group;scene.add(t);text(n,0,0,0,t);m.labels.push(t)});
+return mods[k]=m}
+function layout(m,x,z){m.g.position.set(x,0,z);m.pins.forEach((h,i)=>{const pz=z+(i-(m.list.length-1)/2)*.6;h.position.set(x-1.5,m.on?.15:-99,m.on?pz:99);m.labels[i].visible=m.on;m.labels[i].position.set(x-.7,.6,pz)})}
+const floor=()=>ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),0),new T.Vector3);
+window.modGrab=e=>{const m=Object.values(mods).find(m=>m.on&&hit(e,[m.g]));if(!m)return null;const at=floor();return at&&{mod:m,dx:m.g.position.x-at.x,dz:m.g.position.z-at.z}};
+window.modDrag=(e,gr)=>{hit(e,[]);const at=floor(),m=gr.mod;if(!at)return;layout(m,at.x+gr.dx,at.z+gr.dz);
+parts.filter(w=>w.n.some(n=>m.nodes.includes(n))).forEach(w=>{const c=place(w.id,w.h,w.k);if(chosen===w)chosen=c;remove(w)})};
+function frame(){const on=slots.filter(Boolean);pan.x=on.length?3:0;if(on.length&&dist<26)zoom(26)}
+function toggle(k){const m=mods[k]||build(k);m.on=!m.on;
+if(m.on){let s=0;while(slots[s])s++;slots[s]=k;m.slot=s}else{slots[m.slot]=null;parts.filter(p=>p.n.some(n=>m.nodes.includes(n))).forEach(remove)}
+const x=10+Math.floor(m.slot/3)*4.4,z=(m.slot%3-1)*3.9;m.g.visible=m.on;layout(m,x,z);
+options();frame()}
+function options(){const keep=[q('os').value,q('ot').value];q('os').length=0;q('ot').length=1;
+slots.filter(Boolean).forEach(k=>{const c=M[k];if(c[7])q('ot').add(new Option(c[0],k));else c[2].split(',').forEach((n,i)=>{if(c[4][i]||(c[5]||{})[i])q('os').add(new Option(c[0]+' '+n,k+':'+i))})});
+[...q('os').options].forEach(o=>{if(o.value===keep[0])q('os').value=keep[0]});[...q('ot').options].forEach(o=>{if(o.value===keep[1])q('ot').value=keep[1]})}
+Object.keys(M).forEach(k=>{const b=document.createElement('button');b.textContent=M[k][0];b.setAttribute('aria-pressed','false');b.onclick=()=>{toggle(k);b.setAttribute('aria-pressed',mods[k].on);b.style.outline=mods[k].on?'2px solid var(--cu)':''};bar.append(b)});
+const high=()=>q('og').value==='1'||(q('og').value==='2'&&Math.floor(performance.now()/1000)%2===0);
+window.offStamp=stamp=>Object.entries(mods).forEach(([k,m])=>{if(!m.on)return;const [,,,gi,sup,out={},,load]=M[k],N=m.nodes,src=(a,b,E,R)=>stamp([a,b],two(v=>(v-E)/R));
+Object.entries(sup).forEach(([i,[E,R]])=>src(N[i],N[gi],E,R));
+Object.entries(out).forEach(([i,E])=>src(N[i],N[gi],high()?E:0,50));
+if(load)stamp([N[0],N[1]],res(load))});
+q('oc').onclick=()=>{const say=t=>q('om').textContent=t;if(!q('os').value)return say('Add a board or a power supply module first.');
+const [k,i]=q('os').value.split(':'),m=mods[k],gnd=m.nodes[M[k][3]],gix=m.ix[M[k][3]];
+const free=n=>{const u=new Set(parts.flatMap(w=>w.h));return holes.findIndex((h,j)=>h.userData.n===n&&!u.has(j))};
+let f,g,need=false;
+if(q('ot').value){const l=mods[q('ot').value];if(parts.some(w=>w.n.some(n=>l.nodes.includes(n))))return say('That load is already wired. Delete its wires first.');f=l.ix[0];g=l.ix[1]}
+else{const p=chosen;if(!p||p.d.shape==='wire'||p.d.pins.length!==2)return say('First place a two-pin part and click it in Inspect mode.');
+if(p.d.sw||/ammeter/i.test(p.id)||p.d.pins.includes('+')&&!p.id.startsWith('Electrolytic'))return say('Not connected: this could short the supply.');
+let a=p.d.pins.findIndex(x=>x==='+'||x==='anode');if(a<0)a=0;let plus=p.n[a];const minus=p.n[a?0:1];
+if(plus===minus||[plus,minus].some(n=>n<2||n>61))return say('Put the two legs in different board columns.');
+if(parts.some(w=>w.d.mf&&w.n.some(n=>n===plus||n===minus)))return say('Those columns already have jumpers.');
+need=p.d.pins[a]==='anode'||p.d.l;
+if(need){const taken=new Set(parts.flatMap(w=>w.n));let c=2;while(c<32&&taken.has(c))c++;const x=free(c),y=free(plus);if(c>31||x<0||y<0)return say('No free space for the resistor.');place('470 Ω',[x,y]);plus=c}
+f=free(plus);g=free(minus);if(f<0||g<0)return say('No free hole in that column.')}
+place('Red male-female jumper',[f,m.ix[+i]]);place('Black male-female jumper',[g,gix]);say('Connected'+(need?' with a 470 Ω resistor.':'.'))};
+setInterval(()=>{const out=[];Object.entries(mods).forEach(([k,m])=>{if(!m.on)return;const c=M[k],N=m.nodes;
+if(c[7]){const v=V[N[0]]-V[N[1]];out.push(c[0]+': '+v.toFixed(2)+' V, '+fmt(v/c[7],'A'));if(k==='mot')m.part.rotation.x+=v*.4;if(k==='lmp'){m.part.material.emissive.setHex(0xffaa22);m.part.material.emissiveIntensity=Math.min(Math.abs(v)/6,1.2)}}
+else Object.entries(c[5]||{}).forEach(([i,E])=>{const a=((high()?E:0)-(V[N[i]]-V[N[c[3]]]))/50;if(Math.abs(a)>c[6])out.push(c[0]+' '+m.list[i]+' is over its pin limit ('+fmt(a,'A')+'). Use a driver on real hardware.')})});q('oi').textContent=out.join(' · ')},100);
+document.querySelector('.app').before(q('om0'));
+})();
+</script>
+</body></html>
