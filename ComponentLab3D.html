@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Component Lab 3D</title>
-<meta name="claude:search" content="3D breadboard electronics simulator with a component encyclopedia and part explorer. Place parts on a virtual board, wire in off-board modules such as microcontroller boards, batteries and motors with jumper wires, and watch simplified circuit behaviour. A virtual circuit lab for learning.">
+<meta name="claude:search" content="3D breadboard electronics simulator with a component encyclopedia. Place parts on a virtual board, wire in off-board modules such as microcontroller boards, batteries and motors with jumper wires, and watch simplified circuit behaviour. A virtual circuit lab for learning.">
 <style>
 :root{--bg:#eef2f6;--panel:#fff;--ink:#162033;--line:#d3dbe6;--cu:#c45f16;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1320;--panel:#172033;--ink:#e8eefb;--line:#2b3956;--cu:#ffa04d;color-scheme:dark}}
@@ -27,7 +27,7 @@ button{cursor:pointer}button:hover{border-color:var(--cu)}button[aria-pressed="t
 #scope{width:100%;height:90px;background:#071a12;border-radius:8px}
 @media(max-width:800px){.app{display:flex;flex-direction:column;height:auto}.stage{height:62vh}.lib{max-height:260px;order:2}aside{order:3}}
 </style></head><body>
-<header><h1>Component Lab 3D</h1><div class="bar"><a href="#explorer" style="color:var(--cu);align-self:center">Part explorer ↓</a><button id="sel">Inspect</button><button id="move">Move</button><button id="del">Delete</button><button id="clr">Clear board</button><button id="demo">LED example</button><button id="demo2">555 blinker</button><button id="home">Angle view</button><button id="top">Top view</button><select id="bat" aria-label="Battery voltage"><option value="0">Board battery off</option><option value="3">3 V</option><option value="5">5 V</option><option value="9" selected>9 V</option><option value="12">12 V</option></select></div></header>
+<header><h1>Component Lab 3D</h1><div class="bar"><button id="sel">Inspect</button><button id="move">Move</button><button id="del">Delete</button><button id="clr">Clear board</button><button id="demo">LED example</button><button id="demo2">555 blinker</button><button id="home">Angle view</button><button id="top">Top view</button><select id="bat" aria-label="Battery voltage"><option value="0">Board battery off</option><option value="3">3 V</option><option value="5">5 V</option><option value="9" selected>9 V</option><option value="12">12 V</option></select></div></header>
 <div class="app"><nav class="lib" aria-label="Parts library"><input id="find" type="search" placeholder="Search 2000+ parts" aria-label="Search parts"><select id="cat" aria-label="Component category"></select><div id="pal"></div></nav>
 <div class="stage"><div id="view"></div><div id="hint" aria-live="polite"></div></div>
 <aside><img id="big" hidden alt="3D preview of the selected part"><h3 id="name">Connection board</h3><p id="info">The red rail is battery +, the blue rail is −. In each column, the 5 holes on one side of the centre gap are joined. Pick a part, then click one hole for each of its pins.</p><div id="more"></div><div id="ctl"></div><p id="live"></p><canvas id="scope" width="300" height="90" aria-label="Voltage trace of the inspected part"></canvas></aside></div>
@@ -214,9 +214,9 @@ const shots={},pv=new T.Scene,pc=new T.PerspectiveCamera(30,4/3,.1,50);pv.enviro
 function thumb(id){if(shots[id])return shots[id];const d=D[id],cols=d.pins.length==2?[10,14]:d.pins.map((_,i)=>10+i*2),q=place(id,cols.map(c=>(c-1)*12+2)),o=q.body||q.g;remove(q);q.dots.forEach(x=>x.dot.visible=false);if(d.shape=='wire')q.dots.forEach(x=>o.remove(x.dot));
  if(q.glow)o.remove(q.glow,q.light);o.position.set(0,0,0);o.rotation.set(0,-.45,0);
  if(['res','led','disc','can'].includes(d.shape))[-.22,.22].forEach(x=>{const flat=d.shape=='res';const l=add(cyl(.04,flat?.7:.8),shine(0xd7dbe0),flat?x*3.7:x,flat?0:-.45,0,o);if(flat)l.rotation.z=Math.PI/2});
- pv.add(o);const bb=new T.Box3().setFromObject(o),mid=bb.getCenter(new T.Vector3),far=bb.getSize(new T.Vector3).length()*1.75;
+ pv.add(o);const bb=new T.Box3().setFromObject(o),mid=bb.getCenter(new T.Vector3),far=bb.getSize(new T.Vector3).length()*1.6;
  pc.position.set(0,.55,.85).normalize().multiplyScalar(far).add(mid);pc.lookAt(mid);
- ren.setSize(160,120,false);ren.render(pv,pc);shots[id]=ren.domElement.toDataURL();pv.remove(o);ren.setSize(view.clientWidth,view.clientHeight,false);return shots[id]}
+ ren.setSize(240,180,false);ren.render(pv,pc);shots[id]=ren.domElement.toDataURL();pv.remove(o);ren.setSize(view.clientWidth,view.clientHeight,false);return shots[id]}
 /* guide: [match, how it works, typical uses, practical tip] */
 const FAM=[
 [/breadboard|perfboard|stripboard|PCB|copper clad|solder|flux|heat ?sink|thermal pad|IC base|test point/i,'Provides support, connection or cooling while a circuit is built.','Prototyping, assembly and repair.','On a breadboard each half-column is one connection.'],
@@ -262,9 +262,9 @@ const ghost=add(new T.TorusGeometry(.25,.05,8,32),new T.MeshBasicMaterial({color
 let th=.15,ph=.85,dist=22,held=null,grab=null,moved=0;const ptr=new Map,ray=new T.Raycaster;
 const hit=(e,l)=>{const r=view.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:1-(e.clientY-r.top)/r.height*2},cam);return ray.intersectObjects(l,true).find(h=>h.object.isMesh)};
 const holeAt=e=>{hit(e,[]);const q=ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),0),new T.Vector3);let best=-1,m=.5;if(q)holes.forEach((h,i)=>{const d=Math.hypot(h.position.x-q.x,h.position.z-q.z);if(d<m){m=d;best=i}});return best};
-function drag(e){if(grab.mod)return modDrag(e,grab);if(grab.bat){hit(e,[]);const q=ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),0),new T.Vector3);if(q){grab.bat.position.set(q.x,0,q.z);wireBattery()}return}
- const to=holeAt(e);if(to<0||grab.from<0)return;const dc=Math.floor(to/12)-Math.floor(grab.from/12),dr=to%12-grab.from%12;
- const next=grab.h.map((i,j)=>{if(grab.leg>=0)return j==grab.leg?to:i;const c=Math.floor(i/12)+dc,r=i%12,n=r<10&&to%12<10&&grab.from%12<10?r+dr:r;return c<0||c>29||n<0||(r<10&&n>9)?-1:c*12+n});
+function drag(e){if(grab.mod||grab.board)return modDrag(e,grab);if(grab.bat){hit(e,[]);const q=ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),0),new T.Vector3);if(q){grab.bat.position.set(q.x,0,q.z);wireBattery()}return}
+ const to=holeAt(e);if(to<0||grab.from<0)return;const B=holeBase,f=grab.from,tb=B(to),fb=B(f);
+ const next=grab.h.map((i,j)=>{if(grab.leg>=0)return j==grab.leg?to:i;if(fb===undefined||tb===undefined)return -1;if(B(i)!==fb)return i;const ri=i-fb,r=ri%12,rf=(f-fb)%12,rt=(to-tb)%12,c=Math.floor(ri/12)+Math.floor((to-tb)/12)-Math.floor((f-fb)/12),n=r<10&&rt<10&&rf<10?r+rt-rf:r;return c<0||c>=(holes[to].userData.cols||30)||n<0||(r<10&&n>9)?-1:tb+c*12+n});
  const p=grab.p;if(next.includes(-1)||new Set(next).size<next.length||String(next)==String(p.h))return;
  const q=place(p.id,next,p.k);q.st=p.st;q.on=p.on;q.q=p.q;remove(p);grab.p=chosen=q;show()}
 const pan=new T.Vector3,box2=document.createElement('div');box2.hidden=true;box2.style.cssText='position:fixed;z-index:20;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:5px;display:none;gap:4px;box-shadow:0 8px 24px #0006';document.body.append(box2);
@@ -280,11 +280,11 @@ addEventListener('pointerdown',e=>{if(!box2.contains(e.target))closeMenu()});add
 addEventListener('keydown',e=>{if(e.key=='Escape'){closeMenu();pick(null)}else if((e.key=='Delete'||e.key=='Backspace')&&chosen&&!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){e.preventDefault();remove(chosen);show()}});
 const zoom=d=>dist=Math.max(7,Math.min(50,d));
 view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);ptr.set(e.pointerId,e);moved=ptr.size>1?99:0;if(e.button||e.shiftKey)return;if(!tool){const h=hit(e,parts.map(p=>p.g)),p=h&&h.object.userData.part;if(p&&p.d.push){p.on=true;held=p}}
- if((!tool||tool=='move')&&ptr.size==1&&window.modGrab&&(grab=modGrab(e))){}else if(tool=='move'&&ptr.size==1&&hit(e,[bat3d,...boards])){let o=hit(e,[bat3d,...boards]).object;while(o.parent!=scene)o=o.parent;grab={bat:o}}else if(tool=='move'&&ptr.size==1){const h=hit(e,parts.map(p=>p.g));if(h){const p=h.object.userData.part,leg=h.point.y<.8?p.h.findIndex(i=>Math.hypot(holes[i].position.x-h.point.x,holes[i].position.z-h.point.z)<.45):-1;grab={p,h:p.h.slice(),leg,from:leg>=0?p.h[leg]:holeAt(e)};if(grab.from<0)grab.from=p.h[0]}}};
+ if((!tool||tool=='move')&&ptr.size==1&&window.modGrab&&(grab=modGrab(e))){}else if(tool=='move'&&ptr.size==1&&hit(e,[bat3d,...boards])&&!hit(e,parts.map(p=>p.g))){let o=hit(e,[bat3d,...boards]).object;while(o.parent!=scene)o=o.parent;grab={bat:o}}else if(tool=='move'&&ptr.size==1){const h=hit(e,parts.map(p=>p.g));if(h){const p=h.object.userData.part,leg=h.point.y<.8?p.h.findIndex(i=>Math.hypot(holes[i].position.x-h.point.x,holes[i].position.z-h.point.z)<.45):-1;grab={p,h:p.h.slice(),leg,from:leg>=0?p.h[leg]:holeAt(e)};if(grab.from<0)grab.from=p.h[0]}}};
 view.onpointermove=e=>{const o=ptr.get(e.pointerId);ghost.visible=false;if(!o){const h=hit(e,D[tool]?holes:parts.map(p=>p.g));if(h&&D[tool]){ghost.position.copy(h.object.position);ghost.position.y=.15;ghost.visible=true}view.style.cursor=h?'pointer':'grab';return}const dx=e.clientX-o.clientX,dy=e.clientY-o.clientY;moved+=Math.abs(dx)+Math.abs(dy);if(grab&&ptr.size==1){if(moved>8)drag(e);ptr.set(e.pointerId,e);return}
- if(ptr.size==2){const q=[...ptr.values()].find(p=>p.pointerId!=e.pointerId),L=a=>Math.hypot(a.clientX-q.clientX,a.clientY-q.clientY);zoom(dist*L(o)/L(e))}else if(e.buttons&6||e.shiftKey||tool=='move'){const k=dist*.0016;pan.x-=(dx*Math.cos(th)+dy*Math.sin(th))*k;pan.z-=(dy*Math.cos(th)-dx*Math.sin(th))*k}else{th-=dx*.008;ph=Math.max(.05,Math.min(1.45,ph-dy*.008))}ptr.set(e.pointerId,e)};
+ if(ptr.size==2){const q=[...ptr.values()].find(p=>p.pointerId!=e.pointerId),L=a=>Math.hypot(a.clientX-q.clientX,a.clientY-q.clientY);zoom(dist*L(o)/L(e));const k=dist*.0008;pan.x-=(dx*Math.cos(th)+dy*Math.sin(th))*k;pan.z-=(dy*Math.cos(th)-dx*Math.sin(th))*k}else if(e.buttons&6||e.shiftKey||tool=='move'){const k=dist*.0016;pan.x-=(dx*Math.cos(th)+dy*Math.sin(th))*k;pan.z-=(dy*Math.cos(th)-dx*Math.sin(th))*k}else{th-=dx*.008;ph=Math.max(.05,Math.min(1.45,ph-dy*.008))}ptr.set(e.pointerId,e)};
 view.onpointercancel=e=>{ptr.delete(e.pointerId);grab=null;if(held)held.on=false;held=null};
-view.onpointerup=e=>{view.onpointercancel(e);if(moved>8)return;if(e.button==2)return menu(e);if(e.button==2)return menu(e);if(e.button)return;if(tool=='del'){const h=hit(e,boards);if(h){let o=h.object;while(o.parent!=scene)o=o.parent;scene.remove(o);boards.splice(boards.indexOf(o),1);return}} if(D[tool]){const h=hit(e,holes);if(!h)return;const i=holes.indexOf(h.object);if(picks.includes(i))return;picks.push(i);add(new T.SphereGeometry(.16),mat(0xff8800),h.object.position.x,.15,h.object.position.z,marks);
+view.onpointerup=e=>{view.onpointercancel(e);if(moved>8)return;if(e.button==2)return menu(e);if(e.button==2)return menu(e);if(e.button)return;if(tool=='del'){const h=hit(e,boards);if(h&&!hit(e,parts.map(p=>p.g))){let o=h.object;while(o.parent!=scene)o=o.parent;scene.remove(o);boards.splice(boards.indexOf(o),1);return}} if(D[tool]){const h=hit(e,holes);if(!h)return;const i=holes.indexOf(h.object);if(picks.includes(i))return;picks.push(i);add(new T.SphereGeometry(.16),mat(0xff8800),h.object.position.x,.15,h.object.position.z,marks);
   const pins=D[tool].pins;if(picks.length<pins.length)$('hint').textContent=`Now click the hole for pin ${pins[picks.length]}.`;else{place(tool,picks);picks=[];marks.clear();$('hint').textContent='Placed. Add another, or choose Inspect.'}return}
  const h=hit(e,parts.map(p=>p.g)),p=h&&h.object.userData.part;if(!p)return;if(tool=='del')return remove(p);chosen=p;if(p.d.sw&&!p.d.push&&!tool)p.on=!p.on;show()};
 view.addEventListener('wheel',e=>{e.preventDefault();zoom(dist+e.deltaY*.02)},{passive:false});
@@ -300,66 +300,7 @@ let last=0,clock=0;
  aim.set(-.5,0,0).add(pan);grid.position.set(pan.x,-.75,pan.z);halo.visible=!!(chosen&&chosen.body);if(halo.visible){halo.position.copy(chosen.body.position);halo.position.y-=.45}look.lerp(aim,k);
  const far=cur.d*Math.max(1,1.4/cam.aspect);cam.position.set(far*Math.sin(cur.th)*Math.sin(cur.ph),far*Math.cos(cur.ph),far*Math.cos(cur.th)*Math.sin(cur.ph)).add(look);cam.lookAt(look);ren.render(scene,cam)})();
 </script>
-<style>#explorer{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}#xv{height:340px;touch-action:none;border-radius:10px;background:radial-gradient(#5a6f99,#141d33)}.xg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin:10px 0}#explorer table{width:100%;border-collapse:collapse}#explorer td,#explorer th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}#explorer input,#explorer textarea{font:inherit;width:100%;margin:3px 0;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px}#xt{overflow-x:auto}</style>
-<section id="explorer"><h2>Part explorer</h2><p>Ratings and pinouts here are typical values from general knowledge and are <b>not verified</b>. Dimensions are approximate. Check the manufacturer’s datasheet before using any of them.</p>
-<div class="bar"><input id="xq" placeholder="Search name or package" style="width:220px"><select id="xa" aria-label="Part"></select><select id="xb" aria-label="Compare with"></select></div>
-<div class="xg"><div><div id="xv"></div><label>Exploded view (illustrative, not the real internal construction)<input id="xe" type="range" min="0" max="1" step="0.01" value="0"></label></div><div><div id="xs"></div><p><a id="xd" target="_blank" rel="noopener">Search for the manufacturer datasheet</a></p><b>Pins (tap one)</b><div id="xp" class="bar"></div><p id="xf"></p></div></div>
-<div id="xt"></div>
-<details><summary>Add your own part (saved only in this browser)</summary><input id="an" placeholder="Name"><input id="ap" placeholder="Package: TO-92, TO-220, DIP-8, DIP-14, SOIC-8, QFN-16, BGA-64"><textarea id="ai" placeholder="Pins, comma separated"></textarea><textarea id="ar" placeholder="Ratings or notes"></textarea><button id="as">Save part</button> <button id="ax">Delete selected custom part</button></details></section>
-<script>
-'use strict';
-{
-const P=(n,pk,sym,pins,spec)=>({n,pk,sym,pins:pins?pins.split(','):[],spec});
-const base=[
-P('1N4148','DO-35','diode','Anode,Cathode (band)','Reverse voltage 100 V; Forward current 200 mA; Recovery about 4 ns'),
-P('1N4007','DO-41','diode','Anode,Cathode (band)','Reverse voltage 1000 V; Forward current 1 A; Forward drop up to 1.1 V'),
-P('BC547','TO-92','npn','Collector,Base,Emitter','Vceo 45 V; Ic 100 mA; Power 500 mW'),
-P('PN2222A','TO-92','npn','Emitter,Base,Collector','Vceo 40 V; Ic 600 mA; Power 625 mW'),
-P('IRF540N','TO-220','mos','Gate,Drain,Source','Vds 100 V; Id 33 A; Rds(on) 44 mΩ'),
-P('NE555','DIP-8','ic','GND,TRIG,OUT,RESET,CTRL,THRES,DISCH,VCC','Supply 4.5 to 16 V; Output 200 mA'),
-P('LM358','DIP-8','op','OUT1,IN1−,IN1+,GND,IN2+,IN2−,OUT2,VCC','Supply 3 to 32 V; Bandwidth about 1 MHz'),
-P('LM7805','TO-220','reg','Input,Ground,Output','Output 5 V; Current about 1 A; Input up to 35 V'),
-P('LM317','TO-220','reg','Adjust,Output,Input','Output 1.25 to 37 V; Current 1.5 A'),
-P('74HC00','DIP-14','ic','1A,1B,1Y,2A,2B,2Y,GND,3Y,3A,3B,4Y,4A,4B,VCC','Supply 2 to 6 V; Four 2-input NAND gates'),
-P('SOIC-8 package','SOIC-8','ic','1,2,3,4,5,6,7,8',''),P('QFN-16 package','QFN-16','ic','1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16',''),P('BGA-64 package','BGA-64','ic','','')];
-const DIM={'DO-35':'body about 3.8 × 1.8 mm','DO-41':'body about 5 × 2.7 mm','TO-92':'about 4.8 × 3.8 × 4.8 mm','TO-220':'body about 10 × 4.5 × 15 mm','DIP-8':'about 9.6 × 6.4 × 3.3 mm','DIP-14':'about 19.3 × 6.4 × 3.3 mm','SOIC-8':'about 4.9 × 3.9 × 1.5 mm','QFN-16':'commonly 3 × 3 mm; varies','BGA-64':'varies widely'};
-const sym={diode:'M5 30H40M40 12V48L70 30L40 12M70 12V48M70 30H115',npn:'M5 30H45M45 10V50M45 22L80 5M45 38L80 55M80 55L66 54M80 55L74 43',mos:'M5 45H40V15M50 12V48M50 17H80V5M50 43H80V55M50 30H80V43',ic:'M30 5H90V55H30ZM10 15H30M10 30H30M10 45H30M90 15H110M90 30H110M90 45H110',op:'M35 5L95 30L35 55ZM10 18H35M10 42H35M95 30H115',reg:'M30 10H90V45H30ZM5 27H30M90 27H115M60 45V60'};
-let mine=[];try{mine=JSON.parse(localStorage.getItem('myparts'))||[]}catch(e){}
-let all,a,pins=[],layers=[],g;
-const v=$('xv'),r=new T.WebGLRenderer({antialias:true,alpha:true}),sc=new T.Scene,c=new T.PerspectiveCamera(35,1,.1,100);v.append(r.domElement);r.setPixelRatio(Math.min(devicePixelRatio,2));sc.add(new T.HemisphereLight(0xffffff,0x445066,1.1));const l=new T.DirectionalLight(0xffffff,.7);l.position.set(4,6,5);sc.add(l);c.position.set(0,6,9);c.lookAt(0,0,0);
-const m=(col)=>new T.MeshStandardMaterial({color:col,roughness:.4,metalness:.3});
-function build(){if(g)sc.remove(g);g=new T.Group;sc.add(g);pins=[];layers=[];const pk=a.pk.toUpperCase(),n=a.pins.length,layer=h=>{const q=new T.Group;g.add(q);layers.push([q,h]);return q},cap=layer(1.8),die=layer(.8),frame=layer(-.6);
- const pin=(x,y,z,w,h,d,i)=>{const o=add(box(w,h,d),m(0xc9ced3),x,y,z,frame);o.userData.i=i;pins[i]=o};
- add(box(1,.12,.8),m(0x6677aa),0,.05,0,die);for(let i=-2;i<3;i++)add(box(.04,.04,1),m(0xe8c04a),i*.18,.16,0,die);
- if(pk.startsWith('DO')){const big=pk=='DO-41';const q=add(cyl(big?.8:.55,2.4),m(big?0x222222:0xc4502e),0,0,0,cap);q.rotation.z=Math.PI/2;add(cyl(big?.82:.57,.25),m(0xdddddd),0,0,0,q).position.y=-.8;pin(-2.4,0,0,2.4,.12,.12,0);pin(2.4,0,0,2.4,.12,.12,1)}
- else if(pk=='TO-92'||pk=='TO-220'){const t=pk=='TO-220';add(box(t?3:2.2,1.1,t?2.2:1.6),m(0x222428),0,.3,0,cap);if(t)add(box(3,.3,1.4),m(0xb8bdc2),0,0,-1.7,frame);for(let i=0;i<n;i++)pin((i-(n-1)/2)*.75,0,(t?1.1:.8)+1,.2,.15,2,i)}
- else{const bga=pk.startsWith('BGA'),quad=pk.startsWith('QFN'),half=quad?4:Math.ceil(n/2),len=bga||quad?3:Math.max(2.4,half*.65);add(box(len,.8,bga||quad?3:2),m(0x1c1d21),0,.35,0,cap);add(cyl(.12,.03),m(0xdddddd),-len/2+.3,.77,bga||quad?-1.1:.65,cap);
-  if(bga)for(let i=0;i<64;i++)add(new T.SphereGeometry(.13,10,8),m(0xc9ced3),(i%8-3.5)*.35,-.1,(Math.floor(i/8)-3.5)*.35,frame);
-  else for(let i=0;i<n;i++){if(quad){const s=i>>2,k=(i%4-1.5)*.55,p=[[-1.5,k],[k,1.5],[1.5,-k],[-k,-1.5]][s];pin(p[0],0,p[1],s%2?.25:.4,.12,s%2?.4:.25,i)}else{const low=i<half,k=low?i:n-1-i;pin((k-(half-1)/2)*.65,-.05,low?1.3:-1.3,.25,.18,.7,i)}}}
-}
-const row=(k,x,y)=>{const t=document.createElement('tr');[k,x,y].forEach(s=>{if(s===undefined)return;const d=document.createElement('td');d.textContent=s;t.append(d)});return t};
-function show(){a=all[$('xa').value]||all[0];const b=all[$('xb').value];build();
- $('xs').innerHTML=sym[a.sym]?'<svg viewBox="0 0 120 60" width="180" role="img" aria-label="Simplified circuit symbol"><path d="'+sym[a.sym]+'" fill="none" stroke="currentColor" stroke-width="2"/></svg>':'';
- $('xd').href='https://www.google.com/search?q='+encodeURIComponent(a.n+' datasheet manufacturer');
- $('xp').innerHTML='';$('xf').textContent='';a.pins.forEach((p,i)=>{const q=document.createElement('button');q.textContent=(i+1)+'. '+p;q.onclick=()=>light(i);$('xp').append(q)});
- const t=document.createElement('table'),f=x=>[x.pk,DIM[x.pk.toUpperCase()]||'not listed',x.pins.length||'not listed',x.spec||'not listed',x.own?'Your entry, unverified':'Unverified'],A=f(a),B=b&&f(b);t.append(row('',a.n,b?b.n:undefined));['Package','Dimensions','Pins','Ratings','Status'].forEach((k,i)=>t.append(row(k,A[i],B?B[i]:undefined)));$('xt').replaceChildren(t)}
-function light(i){pins.forEach((p,j)=>p&&p.material.color.setHex(i==j?0xff7700:0xc9ced3));$('xf').textContent='Pin '+(i+1)+': '+a.pins[i]}
-function list(){all=base.concat(mine);const q=$('xq').value.toLowerCase();$('xa').innerHTML='';$('xb').innerHTML='';$('xb').add(new Option('Compare with…',''));all.forEach((p,i)=>{$('xb').add(new Option(p.n,i));if((p.n+' '+p.pk).toLowerCase().includes(q))$('xa').add(new Option(p.n,i))});show()}
-$('xq').oninput=list;$('xa').onchange=$('xb').onchange=show;
-const save=()=>{try{localStorage.setItem('myparts',JSON.stringify(mine))}catch(e){}};
-$('as').onclick=()=>{const n=$('an').value.trim();if(!n)return;mine.push({n,pk:$('ap').value.trim()||'DIP-8',pins:$('ai').value.split(',').map(s=>s.trim()).filter(Boolean),spec:$('ar').value,own:1});save();$('xq').value='';list();$('xa').value=all.length-1;show()};
-$('ax').onclick=()=>{const i=$('xa').value-base.length;if(i>=0){mine.splice(i,1);save();list()}};
-let drag,ry=.5,rx=0;const ray=new T.Raycaster;
-v.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,m:0};v.setPointerCapture(e.pointerId)};
-v.onpointermove=e=>{if(!drag)return;ry+=(e.clientX-drag.x)*.01;rx+=(e.clientY-drag.y)*.01;drag.m+=Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y);drag.x=e.clientX;drag.y=e.clientY};
-v.onpointerup=e=>{if(drag&&drag.m<8){const q=v.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-q.left)/q.width*2-1,y:1-(e.clientY-q.top)/q.height*2},c);const h=ray.intersectObjects(pins.filter(Boolean))[0];if(h&&a.pins[h.object.userData.i])light(h.object.userData.i)}drag=null};
-v.onpointercancel=()=>drag=null;
-v.addEventListener('wheel',e=>{e.preventDefault();c.position.setLength(Math.max(6,Math.min(25,c.position.length()+e.deltaY*.01)))},{passive:false});
-new ResizeObserver(()=>{r.setSize(v.clientWidth,v.clientHeight);c.aspect=v.clientWidth/v.clientHeight;c.updateProjectionMatrix()}).observe(v);
-list();
-(function f(){requestAnimationFrame(f);g.rotation.set(rx,ry,0);layers.forEach(([q,h])=>q.position.y=h*$('xe').value);r.render(sc,c)})();
-}
-</script><style>#kb{width:min(860px,96vw);max-height:90vh;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px}#kb button,#ks select,#ks input{font:inherit}#kt{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}#kt [aria-selected=true]{outline:2px solid var(--cu)}#kb td{border-bottom:1px solid var(--line);padding:4px 8px;vertical-align:top}#kb svg{max-width:100%;height:auto}#ks{margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}#ks button{margin:2px}</style>
+<style>#kb{width:min(860px,96vw);max-height:90vh;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px}#kb button,#ks select,#ks input{font:inherit}#kt{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}#kt [aria-selected=true]{outline:2px solid var(--cu)}#kb td{border-bottom:1px solid var(--line);padding:4px 8px;vertical-align:top}#kb svg{max-width:100%;height:auto}#ks{margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}#ks button{margin:2px}</style>
 <section id="ks"><h2>Component encyclopedia</h2><input id="kq" type="search" placeholder="Name, part number, application, spec"> <select id="ky" aria-label="Type"></select> <select id="kp" aria-label="Pin count"></select> <select id="kk" aria-label="Package"></select><p id="kn"></p><div id="kr"></div></section>
 <dialog id="kb"><button id="kx">Close</button><h2 id="kh"></h2><div id="kt" role="tablist"></div><div id="kc"></div><p id="kl"></p></dialog>
 <script>
@@ -436,18 +377,17 @@ if(d.pins.length!==2)return say('This part has '+d.pins.length+' pins ('+d.pins.
 if(d.sw||/ammeter/i.test(p.id)||/^(Batteries|Sources)$/.test(Object.keys(CATS).find(c=>CATS[c].includes(p.id))))return say('Not connected: wiring this straight across the battery could short it or make two supplies fight.');
 if(parts.includes(p.link))return say('Already connected.');
 const [a,z]=ends(p);let plus=p.n[a];const minus=p.n[z];
-if(plus>61||minus>61)return say('This part is wired to a module: connect it by hand.');
+if([plus,minus].some(isPin))return say('This part is wired to a module: connect it by hand.');
 if(plus===minus||plus<2||minus<2)return say('Move the two pins into two different columns, off the power rails.');
 const u=used(),need=d.pins[a]==='anode'||d.l;let r=null;
-if(need){const res=Object.keys(D).find(k=>k==='470 Ω');const taken=new Set(parts.flatMap(q=>q.n));let c=0;while(c<30&&taken.has(2+c))c++;const h1=freeHole(plus,u),h2=freeHole(2+c,u);if(!res||c>29||h1<0||h2<0)return say('No free space for the series resistor.');r=[res,[h2,h1]];plus=2+c}
+if(need){const res=Object.keys(D).find(k=>k==='470 Ω');const nc=freeCol(plus),h1=freeHole(plus,u),h2=freeHole(nc,u);if(!res||h1<0||h2<0)return say('No free space for the series resistor.');r=[res,[h2,h1]];plus=nc}
 if(r){place(r[0],r[1]);}
 const v=used(),f1=freeHole(plus,v),f2=freeHole(minus,v);if(f1<0||f2<0)return say('No free hole in that column.');
-const col=i=>Math.floor(i/12);
-p.link=place('Red male-female jumper',[col(f1)*12+10,f1]);place('Black male-female jumper',[col(f2)*12+11,f2]);
+p.link=place('Red male-female jumper',[rail(1,f1),f1]);place('Black male-female jumper',[rail(0,f2),f2]);
 say('Connected: red to '+d.pins[a]+', black to '+d.pins[z]+(need?', with a 470 Ω series resistor.':'.')+(d.ref?' Reference model: it will not operate.':''))};
 })();
 </script>
-<section id="om0" style="margin:8px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel)"><b>Off-board modules</b> (tap to add or remove; drag a module body to move it)<div id="obar"></div><p><label>GPIO output <select id="og"><option value="0">Low</option><option value="1">High</option><option value="2">Blink (1 s)</option></select></label> <label>Power from <select id="os"></select></label> <label>to <select id="ot"><option value="">selected board part</option></select></label> <button id="oc">Connect red and black wires</button></p><p id="om" role="status"></p><p id="oi"></p></section>
+<details id="om0" style="margin:8px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel)"><summary><b>Off-board modules</b> (tap to open; drag a module body to move it)</summary><div id="obar"></div><p><label>GPIO output <select id="og"><option value="0">Low</option><option value="1">High</option><option value="2">Blink (1 s)</option></select></label> <label>Power from <select id="os"></select></label> <label>to <select id="ot"><option value="">selected board part</option></select></label> <button id="oc">Connect red and black wires</button></p><p id="om" role="status"></p><p id="oi"></p></details>
 <script>
 'use strict';
 (()=>{
@@ -477,10 +417,10 @@ text(title,.3,1.4,-d/2,g);
 const m={g,part,list,on:false,ix:[],nodes:[],pins:[],labels:[]};
 list.forEach(n=>{const h=add(box(.4,.3,.4),shine(0xe8c04a),0,-99,99),node=V.length;V.push(0);h.userData={n:node};m.ix.push(holes.length);m.nodes.push(node);holes.push(h);m.pins.push(h);const t=new T.Group;scene.add(t);text(n,0,0,0,t);m.labels.push(t)});
 return mods[k]=m}
-function layout(m,x,z){m.g.position.set(x,0,z);m.pins.forEach((h,i)=>{const pz=z+(i-(m.list.length-1)/2)*.6;h.position.set(x-1.5,m.on?.15:-99,m.on?pz:99);m.labels[i].visible=m.on;m.labels[i].position.set(x-.7,.6,pz)})}
+function layout(m,x,z){m.g.position.set(x,0,z);const t=m.g.rotation.y=m.rot||0,at=(a,b)=>[x+a*Math.cos(t)+b*Math.sin(t),z-a*Math.sin(t)+b*Math.cos(t)];m.pins.forEach((h,i)=>{const pz=z+(i-(m.list.length-1)/2)*.6;const P=at(-1.5,pz-z),L=at(-.7,pz-z);h.position.set(P[0],m.on?.15:-99,m.on?P[1]:99);h.rotation.y=t;m.labels[i].visible=m.on;m.labels[i].position.set(L[0],.6,L[1])})}
 const floor=()=>ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),0),new T.Vector3);
-window.modGrab=e=>{const m=Object.values(mods).find(m=>m.on&&hit(e,[m.g]));if(!m)return null;const at=floor();return at&&{mod:m,dx:m.g.position.x-at.x,dz:m.g.position.z-at.z}};
-window.modDrag=(e,gr)=>{hit(e,[]);const at=floor(),m=gr.mod;if(!at)return;layout(m,at.x+gr.dx,at.z+gr.dz);
+window.modGrab=e=>{const m=Object.values(mods).find(m=>m.on&&hit(e,[m.g]));if(!m)return null;const at=floor();window.active=a=>{m.rot=(m.rot||0)+a;window.modDrag(null,{mod:m,keep:1})};return at&&{mod:m,dx:m.g.position.x-at.x,dz:m.g.position.z-at.z}};
+window.modDrag=(e,gr)=>{const m=gr.mod;if(gr.keep)layout(m,m.g.position.x,m.g.position.z);else{hit(e,[]);const at=floor();if(!at)return;layout(m,at.x+gr.dx,at.z+gr.dz)}
 parts.filter(w=>w.n.some(n=>m.nodes.includes(n))).forEach(w=>{const c=place(w.id,w.h,w.k);if(chosen===w)chosen=c;remove(w)})};
 function frame(){const on=slots.filter(Boolean);pan.x=on.length?3:0;if(on.length&&dist<26)zoom(26)}
 function toggle(k){const m=mods[k]||build(k);m.on=!m.on;
@@ -504,16 +444,250 @@ if(q('ot').value){const l=mods[q('ot').value];if(parts.some(w=>w.n.some(n=>l.nod
 else{const p=chosen;if(!p||p.d.shape==='wire'||p.d.pins.length!==2)return say('First place a two-pin part and click it in Inspect mode.');
 if(p.d.sw||/ammeter/i.test(p.id)||p.d.pins.includes('+')&&!p.id.startsWith('Electrolytic'))return say('Not connected: this could short the supply.');
 let a=p.d.pins.findIndex(x=>x==='+'||x==='anode');if(a<0)a=0;let plus=p.n[a];const minus=p.n[a?0:1];
-if(plus===minus||[plus,minus].some(n=>n<2||n>61))return say('Put the two legs in different board columns.');
+if(plus===minus||[plus,minus].some(n=>n<2||isPin(n)))return say('Put the two legs in different board columns.');
 if(parts.some(w=>w.d.mf&&w.n.some(n=>n===plus||n===minus)))return say('Those columns already have jumpers.');
 need=p.d.pins[a]==='anode'||p.d.l;
-if(need){const taken=new Set(parts.flatMap(w=>w.n));let c=2;while(c<32&&taken.has(c))c++;const x=free(c),y=free(plus);if(c>31||x<0||y<0)return say('No free space for the resistor.');place('470 Ω',[x,y]);plus=c}
+if(need){const c=freeCol(plus),x=free(c),y=free(plus);if(x<0||y<0)return say('No free space for the resistor.');place('470 Ω',[x,y]);plus=c}
 f=free(plus);g=free(minus);if(f<0||g<0)return say('No free hole in that column.')}
 place('Red male-female jumper',[f,m.ix[+i]]);place('Black male-female jumper',[g,gix]);say('Connected'+(need?' with a 470 Ω resistor.':'.'))};
 setInterval(()=>{const out=[];Object.entries(mods).forEach(([k,m])=>{if(!m.on)return;const c=M[k],N=m.nodes;
 if(c[7]){const v=V[N[0]]-V[N[1]];out.push(c[0]+': '+v.toFixed(2)+' V, '+fmt(v/c[7],'A'));if(k==='mot')m.part.rotation.x+=v*.4;if(k==='lmp'){m.part.material.emissive.setHex(0xffaa22);m.part.material.emissiveIntensity=Math.min(Math.abs(v)/6,1.2)}}
 else Object.entries(c[5]||{}).forEach(([i,E])=>{const a=((high()?E:0)-(V[N[i]]-V[N[c[3]]]))/50;if(Math.abs(a)>c[6])out.push(c[0]+' '+m.list[i]+' is over its pin limit ('+fmt(a,'A')+'). Use a driver on real hardware.')})});q('oi').textContent=out.join(' · ')},100);
 document.querySelector('.app').before(q('om0'));
+})();
+</script>
+<style>.stage{position:relative}.stage.full{position:fixed;inset:0;z-index:15;height:auto;background:var(--bg);padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}#nv{display:flex;flex-wrap:wrap;gap:4px;padding:4px 0}</style>
+<script>
+'use strict';
+(()=>{const st=document.querySelector('.stage'),bar=document.createElement('div');bar.id='nv';
+const add1=(t,f)=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>f(b);bar.append(b)};
+add1('Rotate view',()=>document.getElementById('sel').click());add1('Move',()=>document.getElementById('move').click());
+add1('Zoom +',()=>zoom(dist-4));add1('Zoom −',()=>zoom(dist+4));
+add1('Turn ⟲',()=>window.active&&active(Math.PI/4));add1('Turn ⟳',()=>window.active&&active(-Math.PI/4));
+add1('Add breadboard',()=>pick('Half-size breadboard (400 points)'));
+add1('Full screen',b=>{b.textContent=st.classList.toggle('full')?'Exit full screen':'Full screen'});st.prepend(bar)})();
+</script>
+<script>
+'use strict';
+(()=>{
+const made=[];
+window.holeBase=i=>i<360?0:holes[i].userData.base;
+window.isPin=n=>holes.some((h,i)=>h.userData.n===n&&holeBase(i)===undefined);
+window.freeCol=n=>{const b=holeBase(holes.findIndex(h=>h.userData.n===n)),used=new Set(parts.flatMap(p=>p.n));const i=holes.findIndex((h,j)=>holeBase(j)===b&&h.userData.n>1&&!used.has(h.userData.n));return i<0?-1:holes[i].userData.n};
+window.rail=(n,near)=>{const b=holeBase(near),used=new Set(parts.flatMap(p=>p.h)),p=holes[near].position;let best=-1,m=1e9;holes.forEach((h,i)=>{const d=h.position.distanceTo(p);if(h.userData.n===n&&holeBase(i)===b&&!used.has(i)&&d<m){m=d;best=i}});return best};
+function lay(B){const t=B.g.rotation.y,c=Math.cos(t),s=Math.sin(t),o=B.g.position;B.local.forEach(([x,z],k)=>{const h=holes[B.base+k];h.position.set(o.x+x*c+z*s,.02,o.z-x*s+z*c);h.rotation.y=t})}
+function reroute(B){parts.filter(p=>p.h.some(i=>holeBase(i)===B.base)).forEach(p=>{const q=place(p.id,p.h,p.k);q.st=p.st;q.on=p.on;q.q=p.q;if(chosen===p)chosen=q;remove(p)})}
+window.spawnBoard=id=>{const n=D[id].board,g=new T.Group,base=holes.length,local=[],w=n*.5+.6;
+add(box(w,.4,8),mat(0xf4f1e8),0,-.2,0,g);add(box(w-.4,.05,.35),mat(0xbbb8ac),0,.02,0,g);add(box(w-.4,.02,.08),mat(0xdd2222),0,.02,-3.75,g);add(box(w-.4,.02,.08),mat(0x2255dd),0,.02,3.75,g);
+for(let c=0;c<n;c++){const x=(c-(n-1)/2)*.5,a=V.length,b=a+1;V.push(0,0);[...Z,-3.3,3.3].forEach((z,r)=>{const h=add(hg,hm,x,.02,z);h.userData={n:r==10?1:r==11?0:r<5?a:b,base,cols:n};holes.push(h);local.push([x,z])})}
+g.position.set(0,0,9+made.length*9);scene.add(g);boards.push(g);const B={g,base,local};made.push(B);lay(B);pan.z=g.position.z/2;zoom(Math.max(dist,32))};
+const oldGrab=window.modGrab,oldDrag=window.modDrag,floor=()=>ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),0),new T.Vector3);
+window.modGrab=e=>{if(hit(e,parts.map(p=>p.g)))return null;const B=made.find(B=>B.g.parent&&hit(e,[B.g]));
+if(!B)return oldGrab(e);window.active=a=>{B.g.rotation.y+=a;lay(B);reroute(B)};if(tool!=='move')return null;const at=floor();return at&&{board:B,dx:B.g.position.x-at.x,dz:B.g.position.z-at.z}};
+window.modDrag=(e,gr)=>{if(!gr.board)return oldDrag(e,gr);hit(e,[]);const at=floor();if(!at)return;const B=gr.board;B.g.position.set(at.x+gr.dx,0,at.z+gr.dz);lay(B);reroute(B)};
+setInterval(()=>made.forEach(B=>{if(B.g.parent||B.gone)return;B.gone=true;parts.filter(p=>p.h.some(i=>holeBase(i)===B.base)).forEach(remove);B.local.forEach((_,k)=>holes[B.base+k].position.set(999,-99,999))}),300);
+})();
+</script>
+<style>
+:root{--bg:#050a16!important;--panel:#0d1830!important;--ink:#e4f3ff!important;--line:#1f4a6e!important;--cu:#28d7ff!important;color-scheme:dark!important}
+body{background:radial-gradient(ellipse at 50% -10%,#15315c,#050a16 60%) fixed!important}
+.lib,aside,#om0,#ks,#kb,#lc{box-shadow:inset 0 1px #6ee7ff33,0 14px 34px #0009,0 0 18px #7c5cff22}
+button{box-shadow:0 3px 0 #04101f,0 0 8px #28d7ff22;transition:transform .15s,box-shadow .15s}
+button:hover{transform:translateY(-2px);box-shadow:0 5px 0 #04101f,0 0 14px #28d7ff88}button:active{transform:translateY(2px);box-shadow:none}
+#cmd{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}#cw{color:#ff6b7d;font-weight:700;margin:0}
+#lc{width:min(420px,94vw);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px}#lc input,#lc select{width:100%;margin:3px 0;padding:6px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+<nav id="cmd" aria-label="Lab commands"></nav><p id="cw" role="alert"></p>
+<dialog id="lc"><h3>Calculators</h3><select id="ls" aria-label="Calculator"></select><div id="lf"></div><p id="lo" role="status"></p><button id="lx">Close</button></dialog>
+<script>
+'use strict';
+(()=>{
+const q=i=>document.getElementById(i),cmd=q('cmd');
+document.querySelector('header').after(cmd,q('cw'));
+const btn=(t,f)=>{const b=document.createElement('button');b.textContent=t;b.onclick=f;cmd.append(b);return b},go=s=>()=>{const e=document.querySelector(s);if(e.tagName==='DETAILS')e.open=true;e.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})};
+btn('3D laboratory',go('.app'));btn('Off-board modules',go('#om0'));btn('Knowledge centre',go('#ks'));btn('Calculators',()=>{q('lc').showModal()});
+
+/* history and saving cover the original board */
+const snap=()=>JSON.stringify(parts.filter(p=>p.h.every(i=>i<360)).map(p=>[p.id,p.h,p.k,p.on]));
+const past=[],future=[];let now=snap();
+const track=()=>{const s=snap();if(s!==now){past.push(now);if(past.length>60)past.shift();now=s;future.length=0}};
+function load(s){const list=JSON.parse(s);if(!Array.isArray(list)||!list.every(x=>D[x[0]]&&x[1].every(i=>i>=0&&i<360)))throw new Error('bad circuit');
+parts.filter(p=>p.h.every(i=>i<360)).forEach(remove);list.forEach(([id,h,k,on])=>{place(id,h,k).on=on});now=snap()}
+const say=t=>{q('hint').textContent=t};
+const undo=()=>{track();if(!past.length)return say('Nothing to undo.');future.push(now);load(past.pop())};
+const redo=()=>{track();if(!future.length)return say('Nothing to redo.');past.push(now);load(future.pop())};
+btn('Undo',undo);btn('Redo',redo);
+btn('Save circuit',()=>{try{localStorage.setItem('lab-circuit',snap());say('Original-board circuit saved in this browser.')}catch(e){say('This browser blocked saving.')}});
+btn('Load circuit',()=>{try{const s=localStorage.getItem('lab-circuit');if(!s)return say('No saved circuit yet.');track();past.push(now);load(s);say('Circuit loaded.')}catch(e){say('The saved circuit could not be loaded.')}});
+addEventListener('keydown',e=>{if(!(e.ctrlKey||e.metaKey)||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;const k=e.key.toLowerCase();if(k==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if(k==='y'){e.preventDefault();redo()}});
+setInterval(()=>{track();const i=batt?(batt-V[1])*2:0;q('cw').textContent=i>.5?'Short circuit or overload: the board battery is supplying '+fmt(i,'A')+'.':''},400);
+
+const C=['black','brown','red','orange','yellow','green','blue','violet','grey','white'];
+const T=[
+['Ohm’s law and power',['Voltage (V)','Resistance (Ω)'],(v,r)=>'Current '+fmt(v/r,'A')+', power '+fmt(v*v/r,'W')],
+['LED series resistor',['Supply (V)','LED forward voltage (V)','LED current (mA)'],(s,f,i)=>s>f?'Resistor '+fmt((s-f)/i*1000,'Ω')+', dissipating '+fmt((s-f)*i/1000,'W'):'Supply must exceed the forward voltage.'],
+['Voltage divider (no load)',['Input (V)','R1, top (Ω)','R2, bottom (Ω)'],(v,a,b)=>'Output '+fmt(v*b/(a+b),'V')],
+['RC time constant',['Resistance (Ω)','Capacitance (µF)'],(r,c)=>'τ = '+fmt(r*c/1e6,'s')+', about 99% charged after '+fmt(5*r*c/1e6,'s')],
+['Capacitor energy',['Capacitance (µF)','Voltage (V)'],(c,v)=>'Charge '+fmt(c*v/1e6,'C')+', energy '+fmt(c*v*v/2e6,'J')],
+['4-band colour code',['Resistance (Ω), 1 or more'],r=>{let e=Math.floor(Math.log10(r))-1,d=Math.round(r/10**e);if(d===100){d=10;e++}if(r<1||e>9)return'Out of range.';return C[Math.floor(d/10)]+', '+C[d%10]+', '+(e<0?'gold':C[e])+', then the tolerance band'+(Math.abs(d*10**e-r)>r*1e-6?' (rounded to '+fmt(d*10**e,'Ω')+')':'')}]];
+T.forEach((t,i)=>q('ls').add(new Option(t[0],i)));
+function form(){const [,names,fn]=T[q('ls').value];q('lo').textContent='';q('lf').replaceChildren(...names.map(n=>{const l=document.createElement('label'),x=document.createElement('input');x.type='number';x.min='0';x.step='any';l.append(n,x);return l}));
+q('lf').oninput=()=>{const a=[...q('lf').querySelectorAll('input')].map(x=>x.value===''?NaN:Number(x.value));q('lo').textContent=a.every(x=>x>0)?fn(...a):'Enter a positive number in each box.'}}
+q('ls').onchange=form;form();q('lx').onclick=()=>q('lc').close();
+})();
+</script>
+<script>
+'use strict';
+(()=>{
+const metal=shine(0xd9dde2),brass=shine(0xd6a945),black=new T.MeshStandardMaterial({color:lin(0x17181b),roughness:.62}),alu=new T.MeshStandardMaterial({color:lin(0xc4c9cf),roughness:.38,metalness:.85});
+const cache={};
+function ink(lines,bg,fg,w=256,h=128,x=.5){const key=[lines,bg,fg,w,h,x].join('|');if(cache[key])return cache[key];const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');if(bg){g.fillStyle=bg;g.fillRect(0,0,w,h)}g.fillStyle=fg;g.textAlign='center';g.textBaseline='middle';const s=h/(lines.length+1.2);g.font='bold '+s+'px monospace';lines.forEach((t,i)=>g.fillText(t,w*x,h/2+(i-(lines.length-1)/2)*s*1.15,w*.45));const t=new T.CanvasTexture(c);t.encoding=T.sRGBEncoding;return cache[key]=new T.MeshStandardMaterial({map:t,roughness:.45,transparent:!bg})}
+const cyl=(a,b,h,s=40,open=false)=>new T.CylinderGeometry(a,b,h,s,1,open),ball=r=>new T.SphereGeometry(r,32,20);
+const pins=n=>/555|LM358|LM741|Op-amp|NE5532|LM386/.test(n)?8:/CD40|74HC595/.test(n)?16:/74|gate|LM324|LM339/.test(n)?14:0;
+function model(p){const id=p.id,d=p.d,b=p.body,M=(g,m,x=0,y=0,z=0)=>add(g,m,x,y,z,b),side=o=>(o.rotation.z=Math.PI/2,o),flat=(g,m,x,y,z)=>{const o=M(g,m,x,y,z);o.rotation.x=-Math.PI/2;return o};
+const to220=/MOSFET|IGBT|\b7[89]\d\d|LM3[13]7|Power Transistor/i.test(id),dip=d.shape==='dip'&&pins(id),led=d.shape==='led'&&!d.lamp&&/LED/i.test(id),diode=d.shape==='res'&&d.pins[0]==='anode',elec=d.shape==='can'&&d.c,cer=d.shape==='disc'&&d.c,film=d.shape==='box'&&d.c,motor=d.spin&&/motor/i.test(id),tog=d.sw&&d.shape==='box',head=/Pin Header|Female Header/.test(id);
+if(!(to220||dip||led||diode||elec||cer||film||motor||tog||head))return;p.done=1;
+b.children.filter(o=>o.isMesh).forEach(o=>b.remove(o));p.knob=p.fan=undefined;
+if(to220){M(box(1,1,.42),black,0,.25);const s=new T.Shape();s.moveTo(-.5,0);s.lineTo(.5,0);s.lineTo(.5,.75);s.lineTo(-.5,.75);const h=new T.Path();h.absarc(0,.42,.17,0,Math.PI*2,true);s.holes.push(h);
+ M(new T.ExtrudeGeometry(s,{depth:.12,bevelEnabled:true,bevelSize:.02,bevelThickness:.02}),alu,0,.7,-.22);M(new T.PlaneGeometry(.9,.55),ink([id.split(' ')[0]],null,'#d8dce0'),0,.25,.22);[-.28,0,.28].forEach(x=>{M(box(.14,.25,.07),metal,x,-.36);M(box(.08,.45,.05),metal,x,-.65)})}
+else if(dip){const n=dip/2,len=n*.5+.15;M(box(len,.46,.95),black,0,.2);for(let i=0;i<n;i++){const x=(i-(n-1)/2)*.5;[-1,1].forEach(s=>{M(box(.2,.06,.2),metal,x,.14,s*.55);M(box(.2,.3,.06),metal,x,0,s*.65);M(box(.09,.3,.05),metal,x,-.27,s*.65)})}
+ flat(new T.CircleGeometry(.12,24,-Math.PI/2,Math.PI),new T.MeshBasicMaterial({color:0x050506}),-len/2+.02,.437,0);flat(new T.CircleGeometry(.06,20),alu,-len/2+.25,.437,.27);flat(new T.PlaneGeometry(len*.85,.55),ink([id.replace(/ .*(IC|Amp|Gate|Counter|Register|Comparator|Amplifier|timer|gate).*$/i,'')],null,'#cfd3d8'),.08,.438,0)}
+else if(led){p.m.transparent=true;p.m.opacity=.45;p.m.depthWrite=false;p.m.roughness=.08;
+ M(cyl(.44,.44,.11),p.m,0,-.12);M(cyl(.37,.37,.55,40,true),p.m,0,.21);M(new T.SphereGeometry(.37,40,20,0,Math.PI*2,0,Math.PI/2),p.m,0,.485);
+ M(box(.07,.42,.12),metal,.13,.14);M(box(.09,.5,.12),metal,-.14,.18);M(cyl(.14,.08,.13,4),metal,-.06,.45);M(box(.08,.04,.08),shine(0xfff2b0),-.06,.53);
+ M(new T.TubeGeometry(new T.QuadraticBezierCurve3(new T.Vector3(-.06,.55,0),new T.Vector3(.05,.72,0),new T.Vector3(.13,.36,0)),16,.008,6),brass)}
+else if(diode){const glass=/4148|Signal|Switching|Zener/i.test(id),body=new T.MeshPhysicalMaterial({color:lin(glass?0xd95b22:0x1b1b1e),roughness:glass?.08:.55,clearcoat:1,transparent:glass,opacity:glass?.72:1});
+ const r=glass?.22:.3,l=glass?.85:1.05;side(M(cyl(r,r,l),body));side(M(cyl(r+.006,r+.006,.13),glass?black:alu,l*.3));[-1,1].forEach(s=>side(M(cyl(.09,.09,.12,20),alu,s*(l/2+.05))));if(glass)side(M(cyl(.08,.08,.3,16),metal))
+ ;const m=ink([id.split(' ')[0]],null,glass?'#111':'#d8d8d8');M(new T.PlaneGeometry(.55,.22),m,-.12,0,r+.008)}
+else if(elec){const uf=(id.match(/[\d.]+ µF/)||[''])[0],wrap=ink([uf,'− − −'],'#173e8c','#e8eefc',512,256,.25);
+ M(cyl(.55,.55,1.15,48,true),wrap,0,.35).rotation.y=-Math.PI/2;M(cyl(.52,.52,.08),alu,0,.93);[0,1,2].forEach(i=>M(box(.34,.012,.025),black,Math.cos(i*2.094)*.17,.976,-Math.sin(i*2.094)*.17).rotation.y=i*2.094);
+ M(new T.TorusGeometry(.535,.028,10,48),alu,0,.93).rotation.x=Math.PI/2;M(cyl(.5,.5,.1),black,0,-.26)}
+else if(cer){const v=id.match(/([\d.]+) (pF|nF|µF)/);let code='';if(v){const pf=v[1]*{pF:1,nF:1e3,'µF':1e6}[v[2]],e=Math.floor(Math.log10(pf))-1;code=pf<100?String(+pf.toPrecision(2)):String(Math.round(pf/10**e))+e}
+ const o=M(ball(.46),new T.MeshPhysicalMaterial({color:lin(0xd98a22),roughness:.4,clearcoat:.8}),0,.22);o.scale.set(1,1,.38);if(code)M(new T.PlaneGeometry(.6,.3),ink([code],null,'#2a1a05'),0,.24,.19);[-.2,.2].forEach(x=>M(ball(.09),o.material,x,-.18))}
+else if(film){M(box(1.15,.85,.5),p.m,0,.25);M(new T.PlaneGeometry(.95,.55),ink([id.replace(/^Film | film capacitor$/g,''),'FILM'],null,'#fff'),0,.27,.265)}
+else if(motor){const c=side(M(cyl(.55,.55,1.2),alu,0,.35));c.material=alu;side(M(cyl(.57,.57,.18),black,-.68,.35));side(M(cyl(.18,.18,.14),brass,.66,.35));side(M(cyl(.06,.06,.55,20),metal,.95,.35));
+ [-.2,.2].forEach(z=>{M(box(.18,.06,.14),brass,-.84,.35,z);M(box(.55,.22,.02),black,0,.35,z<0?-.55:.55)});p.fan=new T.Group();p.fan.position.set(1.15,.35,0);p.fan.rotation.z=-Math.PI/2;b.add(p.fan);for(let i=0;i<10;i++){const a=i*Math.PI/5,t=add(box(.07,.14,.09),brass,Math.cos(a)*.19,0,Math.sin(a)*.19,p.fan);t.rotation.y=-a}add(cyl(.18,.18,.14,24),brass,0,0,0,p.fan)}
+else if(tog){M(box(1.1,.5,.7),new T.MeshStandardMaterial({color:lin(0x1f5fa8),roughness:.45}),0,.05);M(box(1.14,.07,.74),alu,0,.33);M(cyl(.22,.22,.28),metal,0,.5);M(new T.TorusGeometry(.23,.05,8,6),alu,0,.42).rotation.x=Math.PI/2;
+ const k=new T.Group();k.position.y=.62;b.add(k);add(cyl(.11,.06,.65,24),metal,0,.3,0,k);add(ball(.115),metal,0,.63,0,k);k.rotation.z=p.on?-.5:.5;p.knob=k}
+else{const female=/Female/.test(id);for(let i=0;i<6;i++){const x=(i-2.5)*.5;M(box(.48,female?.75:.3,.48),black,x,female?.3:.05);M(box(.11,female?.02:.9,.11),brass,x,female?.69:.15)}}
+b.traverse(o=>o.userData.part=p)}
+const original=place;
+window.place=(...a)=>{const p=original(...a);if(p.body)model(p);return p};
+Object.keys(shots).forEach(k=>delete shots[k]);
+parts.slice().forEach(p=>{if(p.body){model(p);p.g.traverse(o=>{if(o.isMesh)o.userData.part=p})}});
+})();
+</script>
+<script>
+'use strict';
+(()=>{
+const std=(c,r=.45,m=0)=>new T.MeshStandardMaterial({color:lin(c),roughness:r,metalness:m});
+const metal=shine(0xd9dde2),gold=shine(0xd6a945),copper=shine(0xc87533),black=std(0x17181b,.6),pcb=std(0x0f6a3c),blue=std(0x1f5fa8),white=std(0xeeeeea),red=std(0xc62828),glass=new T.MeshPhysicalMaterial({color:lin(0xbfe4ff),roughness:.05,transparent:true,opacity:.35,depthWrite:false});
+const cat={};Object.entries(CATS).forEach(([c,a])=>a.forEach(n=>{cat[n]=cat[n]||c.replace('All: ','')}));
+const labels={};
+function label(t){if(labels[t])return labels[t];const c=document.createElement('canvas');c.width=256;c.height=64;const g=c.getContext('2d');g.fillStyle='#fff';g.font='bold 30px monospace';g.textAlign='center';g.fillText(t,128,42,250);const x=new T.CanvasTexture(c);x.encoding=T.sRGBEncoding;return labels[t]=new T.MeshBasicMaterial({map:x,transparent:true})}
+const cyl=(a,b,h,s=32)=>new T.CylinderGeometry(a,b,h,s),ball=r=>new T.SphereGeometry(r,24,16),ring=(r,t,s=40)=>new T.TorusGeometry(r,t,10,s);
+function model(p){const n=p.id,d=p.d,b=p.body,c=cat[n]||'';
+if(p.done||d.shape==='wire'||d.shape==='res'&&!/Magnetics|Inductors/.test(c)&&!/fuse/i.test(n)||['to92','batt','smd','led'].includes(d.shape)&&!/lamp/i.test(n))return;
+b.children.filter(o=>o.isMesh||o.isGroup).forEach(o=>b.remove(o));p.knob=p.fan=undefined;
+const M=(g,m,x=0,y=0,z=0,q=b)=>add(g,m,x,y,z,q),up=o=>(o.rotation.x=Math.PI/2,o),side=o=>(o.rotation.z=Math.PI/2,o);
+const name=(y,z=0,w=1.3)=>{M(new T.PlaneGeometry(w,w/4),label(n.replace(/ (Sensor|Module|Connector|Display|IC)\b/g,'').slice(0,18)),0,y,z).rotation.x=-Math.PI/2};
+const legs=(k,y=-.1,z=.45)=>{for(let i=0;i<k;i++)M(box(.08,.35,.08),gold,(i-(k-1)/2)*.22,y,z)};
+const board=(w=1.6,h=1.1)=>{M(box(w,.12,h),pcb);[[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([x,z])=>up(M(ring(.07,.02,20),gold,x*(w/2-.13),.07,z*(h/2-.13))));legs(4,-.15,h/2-.08);for(let i=0;i<5;i++)M(box(.12,.07,.07),i%2?black:std(0xc9a46a),-w/2+.3+i*.2,.1,-h/2+.14)};
+const knob=(y)=>{const k=new T.Group();k.position.y=y;b.add(k);p.knob=k;return k};
+if(/heat ?sink/i.test(n)){M(box(1.4,.15,1),metal);for(let i=0;i<7;i++)M(box(.07,.8,1),metal,(i-3)*.22,.45)}
+else if(c==='Prototyping and PCB'){board(1.8,1.3);for(let x=-3;x<4;x++)for(let z=-2;z<3;z++)up(M(ring(.04,.015,12),gold,x*.2,.07,z*.2));name(.08,.45)}
+else if(/fuse/i.test(n)&&!/holder/i.test(n)){side(M(cyl(.22,.22,1),glass,0,.2));[-.6,.6].forEach(x=>side(M(cyl(.25,.25,.24),metal,x,.2)));side(M(cyl(.012,.012,1,8),copper,0,.2));name(.5)}
+else if(c==='Connectors'||/Connector|Jack|Socket|Terminal|Holder/i.test(n)){
+ if(/RCA|BNC|SMA|F-Type|Audio|DC Barrel/i.test(n)){M(box(.9,.7,.8),black,0,.3);side(M(cyl(.3,.3,.6),metal,.7,.3));side(M(cyl(.18,.18,.62),white,.72,.3));side(M(cyl(.05,.05,.7,12),gold,.76,.3));for(let i=0;i<4;i++)side(M(ring(.3,.02),metal,.55+i*.1,.3)).rotation.y=Math.PI/2}
+ else if(/Screw|Terminal/i.test(n)){M(box(1.3,.7,.8),std(0x1d8a4a),0,.25);[-.33,.33].forEach(x=>{M(cyl(.2,.2,.08),metal,x,.63);M(box(.3,.03,.05),black,x,.68);M(box(.3,.25,.05),black,x,.2,.41)})}
+ else{const w=/Micro|Type-C|JST/i.test(n)?.9:1.4,h=/RJ|Type-B|VGA/i.test(n)?.8:.45;M(box(w,h,1),metal,0,h/2);M(box(w*.82,h*.6,.04),black,0,h/2,.51);M(box(w*.65,h*.15,.14),/USB/i.test(n)?blue:white,0,h/2,.52);for(let i=0;i<5;i++)M(box(.05,.03,.12),gold,(i-2)*w*.11,h/2+h*.11,.55)}
+ name(.85,-.25)}
+else if(c==='Sensors'||/sensor|LDR|GPS|LiDAR/i.test(n)){board();
+ if(/Ultrasonic/i.test(n))[-.4,.4].forEach(x=>{up(M(cyl(.33,.33,.4),metal,x,.45));M(cyl(.24,.24,.02),black,x,.45,.21).rotation.x=Math.PI/2;up(M(ring(.27,.025),metal,x,.45,.22)).rotation.x=0})
+ else if(/PIR|Infrared|Smoke|Gesture/i.test(n)){M(box(.8,.2,.8),white,0,.16);M(new T.SphereGeometry(.42,12,8,0,7,0,Math.PI/2),new T.MeshPhysicalMaterial({color:0xf4f4ee,roughness:.25,flatShading:true}),0,.26)}
+ else if(/Gas|Sound|Microphone|pH/i.test(n)){M(cyl(.4,.42,.45),metal,0,.3);for(let i=1;i<4;i++)up(M(ring(i*.09,.012),black,0,.53))}
+ else if(/Load Cell|Strain|Flex|Force/i.test(n)){M(box(1.3,.3,.35),metal,0,.22);[-.45,.45].forEach(x=>M(cyl(.08,.08,.32),black,x,.23));for(let i=0;i<6;i++)M(box(.02,.01,.2),copper,(i-2.5)*.06,.38)}
+ else{M(box(.55,.3,.55),/Humidity|Temperature/i.test(n)?blue:black,0,.22);M(cyl(.12,.12,.04),glass,0,.4);for(let i=0;i<4;i++)M(box(.3,.015,.02),black,0,.39,-.15+i*.1)}
+ name(.08,.3,1)}
+else if(c==='Displays and output'&&/Display|Matrix|Strip|LCD|TFT|OLED/i.test(n)){
+ if(/Segment/i.test(n)){M(box(.9,.3,1.3),black,0,.2);[[0,-.4,1],[0,0,1],[0,.4,1],[-.22,-.2,0],[.22,-.2,0],[-.22,.2,0],[.22,.2,0]].forEach(([x,z,h])=>M(box(h?.32:.07,.02,h?.07:.3),red,x,.36,z));M(cyl(.05,.05,.02),red,.36,.36,.4)}
+ else if(/Matrix|Strip/i.test(n)){M(box(1.6,.15,/Strip/i.test(n)?.45:1.6),/Strip/i.test(n)?white:black,0,.1);const rows=/Strip/i.test(n)?1:8;for(let x=0;x<8;x++)for(let z=0;z<rows;z++)M(ball(.06),std([0xff3344,0x22dd66,0x3377ff][(x+z)%3],.2),(x-3.5)*.18,.2,(z-(rows-1)/2)*.18)}
+ else{board(2,1.4);M(box(1.8,.16,1),metal,0,.15);M(box(1.55,.04,.75),std(/OLED|TFT/i.test(n)?0x05070d:/E-Paper/i.test(n)?0xd8d8d0:0x4f8f2f,.15),0,.25)}
+ name(.4,.1,1)}
+else if(c==='Wireless'||/Module|Wi-Fi|Bluetooth/i.test(n)){
+ if(/Crystal|Resonator|SAW/i.test(n)){const o=M(cyl(.3,.3,.6),metal,0,.3);o.scale.x=1.7;legs(2,-.15,0);name(.62,0,.9)}
+ else if(/^Antenna/i.test(n)){M(cyl(.18,.2,.3),gold,0,.1);M(cyl(.1,.12,1.5),black,0,1)}
+ else{board(1.7,1.2);M(box(.85,.2,.7),metal,-.15,.17);for(let i=0;i<5;i++)M(box(.05,.01,.4),gold,.45+i*.08,.07,i%2*.1);M(box(.4,.01,.04),gold,.6,.07,-.22);name(.29,0,.8)}}
+else if(c==='Switches'||d.sw){const k=knob(.5);
+ if(/DIP/i.test(n)){M(box(1.7,.4,.9),red,0,.2);for(let i=0;i<6;i++){M(box(.14,.02,.5),black,(i-2.5)*.25,.41);M(box(.12,.12,.2),white,(i-2.5)*.25,.46,i%2?.14:-.14)}}
+ else if(/Push|Tactile|Micro|Limit|Stop|Touch|Membrane/i.test(n)){const stop=/Stop/i.test(n);M(box(1,.45,1),black,0,.15);M(box(.9,.06,.9),metal,0,.4);M(cyl(stop?.45:.25,stop?.35:.25,.3),stop?red:d.color===0xcc2222?red:std(0x333944),0,.05,0,k);[[-.32,-.32],[.32,-.32],[-.32,.32],[.32,.32]].forEach(([x,z])=>M(cyl(.06,.06,.06),black,x,.45,z))}
+ else if(/Rotary|Encoder|Selector|Key/i.test(n)){M(cyl(.5,.5,.5),metal,0,.15);M(cyl(.15,.15,.5),metal,0,.6);M(cyl(.3,.33,.35),black,0,.45,0,k);M(box(.05,.02,.28),white,0,.64,-.12,k)}
+ else if(/Reed|Magnetic/i.test(n)){side(M(cyl(.22,.22,1.2),glass,0,.2));[-.3,.3].forEach(x=>M(box(.65,.04,.14),metal,x,x<0?.17:.23))}
+ else{M(box(1.2,.55,.75),black,0,.1);M(box(1.3,.08,.85),metal,0,.4);M(box(.45,.3,.55),/Rocker/i.test(n)?red:white,0,.05,0,k)}}
+else if(/relay/i.test(n)){M(box(1.6,1,1.1),blue,0,.45);name(.96,0,1.4);legs(5,-.2)}
+else if(c==='Motors and actuators'||d.spin){
+ if(/Servo/i.test(n)){M(box(1.3,1,.65),blue,0,.4);M(box(1.7,.12,.65),blue,0,.7);M(cyl(.2,.2,.2),white,.35,1);M(box(1,.07,.16),white,.35,1.14)}
+ else if(/Stepper/i.test(n)){M(box(1.2,.9,1.2),black,0,.4);[.0,.86].forEach(y=>M(box(1.22,.14,1.22),metal,0,y));M(cyl(.1,.1,.6),metal,0,1.2)}
+ else if(/Solenoid|Electromagnet|Linear/i.test(n)){side(M(cyl(.4,.4,.9),copper,0,.35));for(let i=0;i<9;i++)M(ring(.41,.025),copper,-.4+i*.1,.35).rotation.y=Math.PI/2;[-.52,.52].forEach(x=>M(box(.12,.95,.95),metal,x,.35));side(M(cyl(.12,.12,.7),metal,.9,.35))}
+ else{M(cyl(.55,.55,1),metal,0,.4);M(cyl(.57,.57,.14),black,0,-.1);M(cyl(.07,.07,.4),metal,0,1.05);p.fan=M(box(1.2,.05,.18),std(0xee7711),0,1.25);M(box(.18,.05,1.2),std(0xee7711),0,0,0,p.fan)}
+ name(1.45)}
+else if(/Buzzer|Speaker|Headphone|Piezo/i.test(n)){M(cyl(.6,.6,.45),black,0,.25);[.15,.28,.4].forEach(r=>up(M(ring(r,.015),metal,0,.49)));M(cyl(.08,.08,.02),black,0,.49)}
+else if(/lamp/i.test(n)){M(cyl(.3,.3,.45),metal,0,.05);for(let i=0;i<4;i++)up(M(ring(.3,.025),metal,0,-.1+i*.11));M(new T.SphereGeometry(.48,32,20),glass,0,.75);[-.12,.12].forEach(x=>M(cyl(.015,.015,.5,8),metal,x,.5));side(M(cyl(.03,.03,.25,10),gold,0,.75))}
+else if(/potentio|trimmer|rheostat|variable/i.test(n)){M(cyl(.55,.55,.4),blue,0,.2);M(cyl(.4,.4,.1),metal,0,.45);const k=knob(.65);M(cyl(.2,.2,.4),white,0,.05,0,k);M(box(.3,.03,.07),black,0,.27,0,k);legs(3,-.15,.55)}
+else if(/Varistor|MOV|Thermistor|NTC|PTC|Gas Discharge/i.test(n)){const o=M(ball(.5),std(/Thermistor|NTC/i.test(n)?0x222222:d.color),0,.3);o.scale.z=.35;name(.3,.19,.8);b.children.at(-1).rotation.x=0}
+else if(/transformer/i.test(n)){M(box(1.3,1,.8),std(0x555b63,.35,.8),0,.45);M(box(.7,.8,1.05),std(0xd9a21b),0,.45);for(let i=-4;i<5;i++)M(box(.015,1.02,.82),black,i*.14,.45);name(.98,0,.7)}
+else if(c==='Magnetics'||c==='Inductors'){if(/Toroid|Common Mode|Power/i.test(n)){up(M(ring(.45,.2),std(0x3c4048),0,.15));for(let i=0;i<20;i++){const a=i*Math.PI/10;M(ring(.21,.04,20),copper,Math.cos(a)*.45,.15,Math.sin(a)*.45).rotation.y=-a}}
+ else{M(cyl(.42,.42,.12),black,0,-.1);M(cyl(.42,.42,.12),black,0,.65);M(cyl(.22,.22,.7),black,0,.28);for(let i=0;i<7;i++)up(M(ring(.3,.05),copper,0,.02+i*.09))}}
+else if(d.shape==='disc'){const o=M(ball(.5),std(d.color),0,.3);o.scale.z=.4;name(.82)}
+else if(d.shape==='can'){M(cyl(.5,.5,1),std(d.color,.3,.5),0,.35);M(cyl(.47,.47,.06),metal,0,.88);M(cyl(.5,.5,.08),black,0,-.18);name(.92,0,.85)}
+else if(/Microcontroller|ATmega|STM32|ESP|PIC|Codec|Ethernet|SMD|Flash|RAM/i.test(n)){board(1.7,1.7);M(box(.95,.18,.95),black,0,.16);for(let i=0;i<10;i++){const q=(i-4.5)*.085;[-.55,.55].forEach(e=>{M(box(.04,.03,.16),metal,q,.08,e);M(box(.16,.03,.04),metal,e,.08,q)})}M(cyl(.05,.05,.01),white,-.36,.26,-.36);name(.27,0,.85)}
+else if(c==='ICs'||c==='Optoelectronics'&&/coupler|Isolator/i.test(n)||d.shape==='dip'){M(box(1.7,.45,.9),black,0,.2);for(let i=0;i<4;i++)[-.55,.55].forEach(z=>M(box(.1,.4,.06),metal,(i-1.5)*.42,-.03,z));M(cyl(.07,.07,.01),white,-.68,.43,.28);name(.44,0,1.4)}
+else{board();M(box(.9,.35,.55),std(d.color),0,.24);M(cyl(.1,.1,.05),metal,.25,.44);name(.44,0,.8)}
+b.traverse(o=>o.userData.part=p)}
+const original=place;window.place=(...a)=>{const p=original(...a);if(p.body)model(p);return p};
+Object.keys(shots).forEach(k=>delete shots[k]);
+parts.slice().forEach(p=>{if(p.body){model(p);p.g.traverse(o=>{if(o.isMesh)o.userData.part=p})}});
+})();
+</script>
+<link id="cyber-font" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;700&family=Rajdhani:wght@600;700&display=swap">
+<style id="cyber">
+:root{--bg:#07060f!important;--panel:#100d1f!important;--ink:#d9fbff!important;--line:#00e5ff66!important;--cu:#fcee0a!important}
+body{font-family:'Exo 2',system-ui,sans-serif!important;font-size:15px!important;background:repeating-linear-gradient(0deg,#00e5ff0a 0 1px,transparent 1px 4px),linear-gradient(135deg,#03200f,#07060f 45%,#03151c) fixed!important}
+h1,h2,h3,summary b{font-family:'Rajdhani',system-ui,sans-serif;font-weight:700;text-transform:uppercase;letter-spacing:.08em}
+h1{color:#fcee0a;text-shadow:2px 0 #39ff14,-2px 0 #00e5ff}
+h2,h3{color:#00e5ff}
+.lib,aside,#om0,#ks,#kb,#lc{background:#100d1ff2!important;border:1px solid #00e5ff66!important;border-left:4px solid #39ff14!important;border-radius:0!important;box-shadow:inset 0 0 24px #00e5ff14,0 0 18px #39ff1422!important}
+button,select,input[type=search]{border:1px solid #00e5ff88!important;border-radius:0!important;background:#0b1824!important;box-shadow:none!important}
+button{clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px);text-transform:uppercase;font-size:12px;letter-spacing:.05em}
+header button,#cmd button,#nv button{font-family:'Rajdhani',system-ui,sans-serif;font-weight:700;font-size:14px}
+#pal button{text-transform:none;font-size:13px;letter-spacing:0}
+button:hover{background:#00e5ff!important;color:#07060f!important;transform:none}
+button[aria-pressed="true"]{background:#fcee0a!important;color:#07060f!important;font-weight:700}
+button:focus-visible{outline:2px solid #fcee0a!important;outline-offset:-4px}
+#view{border-radius:0!important;border:1px solid #00e5ff;box-shadow:0 0 0 3px #07060f,0 0 0 4px #39ff14,0 0 22px #00e5ff55}
+#pal img,#big{border-radius:0!important;border-bottom:2px solid #39ff14}
+#hint{color:#fcee0a}
+a{color:#00e5ff!important}
+</style>
+<style id="cards">
+.app{grid-template-columns:290px minmax(0,1fr) 250px}
+#pal{gap:7px}#pal button{gap:10px;padding:5px 8px 5px 5px!important;min-height:80px}
+#pal img{width:92px!important;height:69px!important;flex:none;object-fit:contain;background:radial-gradient(circle at 50% 40%,#5b7690,#132232 65%,#080d16)!important;border:1px solid #00e5ff55;border-bottom:2px solid #39ff14}
+#pal .nm{display:block;min-width:0;text-align:left;overflow-wrap:anywhere;font:600 14px/1.25 'Exo 2',system-ui,sans-serif}
+#pal .nm small{display:block;margin-top:3px;font-size:11px;font-weight:400;opacity:.75}
+#pal button:hover img{border-color:#07060f}
+</style>
+<script>
+'use strict';
+(()=>{
+const list=document.getElementById('pal'),cat={};
+Object.entries(CATS).forEach(([c,a])=>a.forEach(n=>{cat[n]=cat[n]||c.replace(/^(All|Values): /,'')}));
+function dress(){list.querySelectorAll('button').forEach(b=>{if(b.querySelector('.nm'))return;const id=b.dataset.t,d=D[id];if(!d)return;[...b.childNodes].filter(n=>n.nodeType===3).forEach(n=>n.remove());
+const t=document.createElement('span'),m=document.createElement('small');t.className='nm';t.textContent=id;m.textContent=cat[id]+' · '+(d.board?'board':d.pins.length+' pins · '+(d.ref?'model only':'simulated'));t.append(m);b.append(t);b.title=id})}
+new MutationObserver(dress).observe(list,{childList:true});
+/* redraw so the first list also uses the detailed models */
+Object.keys(shots).forEach(k=>delete shots[k]);document.getElementById('cat').onchange();
 })();
 </script>
 </body></html>
