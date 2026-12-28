@@ -808,6 +808,10 @@ a{color:var(--cu)}
       <select id="cat" aria-label="Component category"></select>
       <button id="view-toggle" title="Toggle grid / list view" aria-label="Toggle grid or list view">⊞</button>
     </div>
+    <label style="display:flex;align-items:center;gap:6px;font:10.5px/1 var(--mono);color:var(--muted);cursor:pointer;padding:2px 2px 0">
+      <input id="sim-only" type="checkbox" style="accent-color:var(--accent3);margin:0">
+      <span>Simulated parts only (hide ref)</span>
+    </label>
     <div id="pal"></div>
   </nav>
   <div class="stage">
@@ -841,16 +845,23 @@ a{color:var(--cu)}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
-const $=id=>document.getElementById(id),VT=.02585,T=THREE;
+const $=id=>document.getElementById(id),T=THREE;
+window._simTempC=25; // ambient junction temp (°C)
+const getVT=()=>(1.380649e-23*(window._simTempC+273.15))/1.602176634e-19;
+const VT=.0256926; // 25°C reference for initial LED Is calibration
 const ex=x=>x<40?Math.exp(x):Math.exp(40)*(x-39);
 const fmt=(v,u)=>{const a=Math.abs(v);if(a<1e-9)return'0 '+u;const[s,p]=a>=1e3?[.001,'k']:a>=1?[1,'']:a>=.001?[1e3,'m']:a>=1e-6?[1e6,'µ']:[1e9,'n'];return +(v*s).toPrecision(3)+' '+p+u};
-/* every part: f(pin voltages) gives the current into each pin */
+/* every part: f(pin voltages, partState, dt) gives the current into each pin */
 const two=g=>(v,p,dt)=>{const i=g(v[0]-v[1],p,dt);return[i,-i]};
 const res=R=>two((v,p)=>v/(typeof R=='function'?R(p):R));
-const dio=(Is,n,z)=>two(v=>Is*(ex(v/n/VT)-1)-(z?1e-9*ex((-v-z+.4)/.05):0));
-const bjt=s=>v=>{const f=ex(s*(v[1]-v[2])/VT),r=ex(s*(v[1]-v[0])/VT),c=1e-14*(f-r-(r-1)/2),b=1e-14*((f-1)/100+(r-1)/2);return[s*c,s*b,-s*(c+b)]};
-const fet=s=>v=>{let d=s*v[0],g=s*v[1],q=s*v[2],k=1;if(d<q){[d,q]=[q,d];k=-1}const o=g-q-2,u=d-q,i=k*s*(o<=0?0:u<o?.1*(o*u-u*u/2):.05*o*o)+1e-8*(v[0]-v[2]);return[i,0,-i]};
-const cap=C=>two((v,p,dt)=>C*(v-p.st)/dt),ind=L=>two((v,p,dt)=>p.st+v*dt/L+v*1e-6);
+const dio=(Is,n,z)=>two((v,p)=>{const vt=getVT(),vd=v-Math.max(-.4,Math.min(.4,(p._lastI||0)*.5));return Is*(ex(vd/n/vt)-1)-(z?1e-9*ex((-vd-z+.4)/.05):0)});
+/* Ebers-Moll BJT with Early-effect modulation (Va = 100 V) & temperature-aware VT */
+const bjt=s=>v=>{const vt=getVT(),vbe=s*(v[1]-v[2]),vbc=s*(v[1]-v[0]),vce=s*(v[0]-v[2]),f=ex(vbe/vt),r=ex(vbc/vt),early=Math.max(.5,1+Math.max(0,vce)/100),c=1e-14*(f-r-(r-1)/2)*early,b=1e-14*((f-1)/100+(r-1)/2);return[s*c,s*b,-s*(c+b)]};
+/* MOSFET with channel-length modulation (lambda = 0.01) */
+const fet=s=>v=>{let d=s*v[0],g=s*v[1],q=s*v[2],k=1;if(d<q){[d,q]=[q,d];k=-1}const o=g-q-2,u=d-q,clm=1+.01*Math.max(0,u),i=k*s*(o<=0?0:u<o?.1*(o*u-u*u/2):.05*o*o)*clm+1e-8*(v[0]-v[2]);return[i,0,-i]};
+/* SPICE-style Trapezoidal companion models O(dt^2) with Backward-Euler startup */
+const cap=C=>two((v,p,dt)=>{const vp=p.st||0,ip=p.stI||0;return tsim===0?C*(v-vp)/dt:(2*C/dt)*(v-vp)-ip});
+const ind=L=>two((v,p,dt)=>{const ip=p.st||0,vp=p.stV||0;return tsim===0?ip+v*dt/L+v*1e-9:ip+(dt/(2*L))*(v+vp)+v*1e-9});
 const CATS={},D={};
 function def(cat,id,shape,color,f,info,o={}){(CATS[cat]=CATS[cat]||[]).push(id);D[id]=Object.assign({shape,color,f,info,pins:['1','2']},o)}
 const R='Limits current and divides voltage (V = IR). No polarity.';
@@ -873,7 +884,17 @@ def('Switches','Toggle switch','box',0x999999,res(p=>p.on?.01:1e9),'Click it in 
 def('Switches','Push button','can',0xcc2222,res(p=>p.on?.01:1e9),'Conducts while held down in Inspect mode.',{sw:1,push:1});
 def('Outputs','Lamp','led',0xffe9a0,res(150),'A filament bulb, modelled as 150 Ω.',{lamp:1});
 def('Outputs','Buzzer','can',0x17191c,res(300),'Sounds when powered (shown by acoustic rings & vibration, no audio).',{shake:1});
-def('Outputs','DC motor','can',0xaab0b8,res(50),'Turns electrical energy into rotation. Modelled as 50 Ω.',{spin:1});
+/* Real electromechanical brushed DC motor: Ra = 8 Ω, back-EMF Ke·ω, inertia J, viscous damping b */
+def('Outputs','DC motor','can',0xaab0b8,two((v,p)=>(v-0.04*(p.omega||0))/8),'Brushed PMDC motor model (Ra=8 Ω, back-EMF Ke=0.04 V·s/rad, inertia J, damping). Not a thermal/ripple model.',{
+  spin:1,
+  motor:1,
+  after:(p,v,i,dt)=>{
+    const w=p.omega||0,ia=i[0],dw=((0.04*ia-1.5e-4*w)/2e-4)*dt;
+    p.omega=Math.max(-400,Math.min(400,w+dw));
+    p.rpm=p.omega*60/(2*Math.PI);
+    p.bemf=0.04*p.omega;
+  }
+});
 
 [47,100,470,2200,4700,47000,1e6].forEach(r=>def('Resistors',fmt(r,'Ω'),'res',0xd8b98a,res(r),R));
 [['Photoresistor (CdS)','disc',0xaa6622],['Flex sensor','box',0x333355],['Force sensor','disc',0x777777]].forEach(([n,sh,c])=>def('Sensors',n,sh,c,res(p=>500+(1-p.k)*5e4),'Sensor whose resistance changes with its input. Move the slider.',{slider:'Stimulus'}));
@@ -1284,10 +1305,18 @@ function remove(p){
 window._batR=.5; // default internal resistance (Ω) for 0.5 Ω = 2 S (backward-compatible)
 window._solverStats={iters:0,maxResid:0,subSteps:1,dt:0,converged:true};
 window.simTier=id=>{
-  const d=D[id];if(!d)return'REFERENCE';
-  if(d.ref||d.board)return'REFERENCE';
-  if(d.sw||/555|op-amp|gate|7805|relay|SCR|TRIAC|fuse|transformer|phototransistor|photodiode|solar/i.test(id))return'BEHAVIORAL';
-  return'PHYSICS';
+  const d=D[id];if(!d||d.ref||d.board)return'VISUAL_ONLY';
+  if(d.sw||d.motor||/motor|fan|555|op-amp|gate|7805|relay|SCR|TRIAC|fuse|transformer|phototransistor|photodiode|solar|NPN|PNP|MOSFET|IGBT|buzzer|speaker|lamp|switch|button|potentio|LDR|thermistor|varistor|voltmeter|ammeter/i.test(id))return'APPROX_BEHAVIORAL';
+  return'IDEALIZED_PHYSICS';
+};
+window.modelLimit=id=>{
+  if(/motor/i.test(id))return'Electromechanical PMDC approx: includes Ra (8 Ω), back-EMF, inertia & damping; omits brush ripple, inductance & thermal limits.';
+  if(/555/i.test(id))return'Behavioral threshold comparator (⅓ & ⅔ supply); omits RESET/CTRL pins, internal voltage divider & saturation drop.';
+  if(/NPN|PNP|MOSFET|IGBT/i.test(id))return'Simplified analytical equations; omits breakdown voltage, Early effect, parasitic capacitance & thermal derating.';
+  const t=window.simTier(id);
+  if(t==='VISUAL_ONLY')return'3D reference model only — conducts no current and has no electrical effect.';
+  if(t==='APPROX_BEHAVIORAL')return'Simplified functional model for learning; confirm exact behavior against manufacturer datasheets.';
+  return'Idealized MNA nodal equation; omits part tolerance, temperature drift, ESR/ESL & power rating limits.';
 };
 
 function step(dt){
@@ -1295,17 +1324,17 @@ function step(dt){
   // Adaptive sub-stepping for stiff reactive/transient circuits (RC, RL, AC, square wave, 555)
   const hasTransient=parts.some(p=>p.d.c||p.d.l||/555|AC |Square/i.test(p.id))||
     (window.hasOffTransient&&window.hasOffTransient());
-  const subSteps=hasTransient?Math.max(2,Math.min(8,Math.ceil(dt/.004))):1;
+  const subSteps=hasTransient?Math.max(2,Math.min(16,Math.ceil(dt/.0025))):1;
   const h=dt/subSteps;
   const gBat=batt?1/Math.max(.05,window._batR):0;
   let lastIters=0,lastResid=0,allConverged=true;
 
   for(let s=0;s<subSteps;s++){
     let X=V.slice(),iters=0,big=0;
-    for(let it=0;it<150;it++){
+    for(let it=0;it<180;it++){
       iters=it+1;
       const J=[...Array(N)].map(()=>new Float64Array(N+1));
-      const stamp=(n,f)=>{const v=n.map(i=>X[i]),i0=f(v);n.forEach((a,r)=>J[a][N]-=i0[r]);n.forEach((b,c)=>{const w=v.slice();w[c]+=1e-6;f(w).forEach((i,r)=>J[n[r]][b]+=(i-i0[r])/1e-6)})};
+      const stamp=(n,f)=>{const v=n.map(i=>X[i]),i0=f(v);n.forEach((a,r)=>J[a][N]-=i0[r]);n.forEach((b,c)=>{const w=v.slice(),eps=Math.max(1e-7,Math.abs(v[c])*1e-6);w[c]+=eps;f(w).forEach((i,r)=>J[n[r]][b]+=(i-i0[r])/eps)})};
       for(let i=1;i<N;i++){J[i][i]+=1e-9;J[i][N]-=1e-9*X[i]}
       stamp([1,0],two(v=>batt?(v-batt)*gBat:0));
       parts.forEach(p=>stamp(p.n,v=>p.d.f(v,p,h)));
@@ -1322,23 +1351,26 @@ function step(dt){
         dv[r]=Math.abs(J[r][r])<1e-18?0:sm/J[r][r];
         big=Math.max(big,Math.abs(dv[r]));
       }
-      const maxStep=hasTransient?.35:.2;
-      for(let i=1;i<N;i++)X[i]+=Math.max(-maxStep,Math.min(maxStep,dv[i]));
-      if(big<1e-5)break;
+      // Smooth logarithmic voltage damping (pnjlim-style) prevents exponential overshoot
+      for(let i=1;i<N;i++){
+        const d=dv[i];
+        X[i]+=Math.abs(d)>.5?Math.sign(d)*(.5+.5*Math.log1p(Math.abs(d)-.5)):d;
+      }
+      if(big<1e-6)break;
     }
-    if(big>=1e-3)allConverged=false;
+    if(big>=1e-3||Number.isNaN(big))allConverged=false;
     lastIters=iters;lastResid=big;
     tsim+=h;V=X;
     parts.forEach(p=>{
       const v=p.n.map(i=>V[i]),i=p.d.f(v,p,h);
-      p.amps=i;p.cur=Math.max(...i.map(Math.abs));
+      p.amps=i;p.cur=Math.max(...i.map(Math.abs));p._lastI=i[0];
       if(p.d.after)p.d.after(p,v,i,h);
-      if(p.d.c)p.st=v[0]-v[1];
-      if(p.d.l)p.st=i[0];
+      if(p.d.c){p.st=v[0]-v[1];p.stI=i[0]}
+      if(p.d.l){p.st=i[0];p.stV=v[0]-v[1]}
     });
     window.offAfterStep&&window.offAfterStep(h);
   }
-  window._solverStats={iters:lastIters,maxResid:lastResid,subSteps,dt,converged:allConverged};
+  window._solverStats={iters:lastIters,maxResid:lastResid,subSteps,dt,method:'TRAP-O(dt²)',vt:getVT(),converged:allConverged};
 }
 
 /* ===== STUDIO 3D THUMBNAIL RENDERER (320×240, 4-POINT NEON LIGHTING + HOLO-PEDESTAL) ===== */
@@ -1456,19 +1488,20 @@ window.REAL_PINOUTS=[
 ];
 function realPinNote(id){const m=window.REAL_PINOUTS.find(([rx])=>rx.test(id));return m?m[1]:''}
 function tierBadgeHTML(id){
-  const t=window.simTier?window.simTier(id):'PHYSICS';
-  const col=t==='PHYSICS'?'#00ffaa':t==='BEHAVIORAL'?'#ffbe0b':'#9cc3d9';
-  const desc=t==='PHYSICS'?'MNA physics model':t==='BEHAVIORAL'?'Simplified functional model':'3D reference only (no sim effect)';
-  return `<span style="display:inline-block;margin:2px 0 5px;padding:2px 7px;border-radius:999px;font:700 10px/1.3 var(--mono);color:${col};border:1px solid ${col}66;background:${col}18">${t}</span> <span style="font:10.5px/1.3 var(--mono);color:var(--muted)">${desc}</span>`;
+  const t=window.simTier?window.simTier(id):'IDEALIZED_PHYSICS';
+  const col=t==='IDEALIZED_PHYSICS'?'#00ffaa':t==='APPROX_BEHAVIORAL'?'#ffbe0b':'#9cc3d9';
+  const desc=t==='IDEALIZED_PHYSICS'?'Idealized MNA math':t==='APPROX_BEHAVIORAL'?'Simplified behavioral model':'3D reference only (no sim effect)';
+  return `<span style="display:inline-block;margin:2px 0 5px;padding:2px 7px;border-radius:999px;font:700 9.5px/1.3 var(--mono);color:${col};border:1px solid ${col}66;background:${col}18">${t.replace('_',' ')}</span> <span style="font:10px/1.3 var(--mono);color:var(--muted)">${desc}</span>`;
 }
 function guide(id,d){
-  const f=FAM.find(x=>x[0].test(id)),rp=realPinNote(id),sec=(t,b,o)=>'<details'+(o?' open':'')+'><summary><b>'+t+'</b></summary><p>'+b+'</p></details>';
+  const f=FAM.find(x=>x[0].test(id)),rp=realPinNote(id),lim=window.modelLimit?window.modelLimit(id):'',sec=(t,b,o)=>'<details'+(o?' open':'')+'><summary><b>'+t+'</b></summary><p>'+b+'</p></details>';
   return sec('What it does',ONE[id]?id+': '+ONE[id]+'.':d.info,1)
+    +(lim?sec('Model limits (sim vs real world)',lim,1):'')
     +(rp?sec('Real-world pinout vs simulator',rp,1):'')
     +sec('How it works',f[1])
     +sec('Typical uses',f[2])
     +sec('Practical tip',f[3])
-    +sec('In this simulator',(d.ref?'3D model only. It does not affect the circuit.':'Simulated tier: '+(window.simTier?window.simTier(id):'PHYSICS')+'.')+' Sim pins: '+d.pins.join(', ')+'.');
+    +sec('In this simulator',(d.ref?'3D model only. It does not affect the circuit.':'Simulated tier: '+(window.simTier?window.simTier(id):'IDEALIZED_PHYSICS')+'.')+' Sim pins: '+d.pins.join(', ')+'.');
 }
 function show(){
   const p=chosen,id=p?p.id:D[tool]?tool:null,d=D[id];
@@ -1500,7 +1533,10 @@ const seenIO=new IntersectionObserver(l=>l.forEach(e=>{if(e.isIntersecting){e.ta
 function pal(){
   $('pal').innerHTML='';
   const q=$('find').value.trim().toLowerCase();
-  const list=q?Object.keys(D).filter(n=>n.toLowerCase().includes(q)).slice(0,200):CATS[$('cat').value];
+  const simOnly=Boolean($('sim-only')&&$('sim-only').checked);
+  let list=q?Object.keys(D).filter(n=>n.toLowerCase().includes(q)):CATS[$('cat').value];
+  if(simOnly)list=list.filter(n=>!D[n].ref);
+  if(q)list=list.slice(0,200);
   list.forEach((id,idx)=>{
     const d=D[id];
     const b=document.createElement('button');
@@ -1780,8 +1816,11 @@ let last=0,clock=0,fpsFrames=0,fpsTime=0,smokeTick=0,waveTick=0;
       icS.material.color.setHex(p.q?0x00ffaa:0x00f0ff);
     }
 
-    // Motor / Fan spin
-    if(p.fan)p.fan.rotation.y+=dt*p.cur*240;
+    // Motor / Fan spin (real angular velocity omega for DC motors!)
+    if(p.fan){
+      const w=p.d.motor?(p.omega||0):p.cur*240;
+      p.fan.rotation.y+=dt*w;
+    }
 
     // Buzzer / Speaker acoustic wave rings & vibration
     if(p.d.shake&&p.body){
@@ -1804,8 +1843,9 @@ let last=0,clock=0,fpsFrames=0,fpsTime=0,smokeTick=0,waveTick=0;
   scope(clock);
   const p=chosen;
   const tier=p&&window.simTier?window.simTier(p.id):'';
-  const tierTag=tier==='REFERENCE'?'[REFERENCE ONLY — no electrical effect]':tier==='BEHAVIORAL'?'[BEHAVIORAL — simplified functional model]':tier==='PHYSICS'?'[PHYSICS — MNA nodal model]':'';
-  $('live').textContent=p?`${tierTag}\nVoltage (${p.d.pins[0]} → ${p.d.pins.at(-1)}): ${(V[p.n[0]]-V[p.n.at(-1)]).toFixed(2)} V\nCurrent: ${fmt(p.cur,'A')}${p.d.led&&p.cur>.03?'\n[!] OVERLOAD >30 mA — LED burnt out.':''}${p.id.startsWith('Electrolytic')&&p.st<-1?'\n[!] REVERSE POLARITY WARNING':''}`:'';
+  const tierTag=tier==='VISUAL_ONLY'?'[VISUAL ONLY — no electrical effect]':tier==='APPROX_BEHAVIORAL'?'[APPROX BEHAVIORAL — simplified model]':tier==='IDEALIZED_PHYSICS'?'[IDEALIZED PHYSICS — MNA nodal model]':'';
+  const motInfo=p&&p.d.motor?`\nSpeed: ${Math.round(p.rpm||0)} RPM · Back-EMF: ${(p.bemf||0).toFixed(2)} V`:'';
+  $('live').textContent=p?`${tierTag}\nVoltage (${p.d.pins[0]} → ${p.d.pins.at(-1)}): ${(V[p.n[0]]-V[p.n.at(-1)]).toFixed(2)} V\nCurrent: ${fmt(p.cur,'A')}${motInfo}${p.d.led&&p.cur>.03?'\n[!] OVERLOAD >30 mA — LED burnt out.':''}${p.id.startsWith('Electrolytic')&&p.st<-1?'\n[!] REVERSE POLARITY WARNING':''}`:'';
 
   // Smooth Free Look WASD / Arrow / Q / E camera flight
   if(freeLook||keys.size){
@@ -3933,11 +3973,11 @@ mkCmd('Diagnostics',()=>{
     if(m.id.startsWith('Electrolytic')&&m.simState.st<-1)issues.push(['err',`Off-board ${m.id} is connected in reverse polarity!`]);
     if(/fuse/i.test(m.id)&&m.simState.q)issues.push(['err',`Off-board ${m.id} has blown open.`]);
   });
-  const behavCount=parts.filter(p=>window.simTier&&window.simTier(p.id)==='BEHAVIORAL').length;
-  const refCount=parts.filter(p=>window.simTier&&window.simTier(p.id)==='REFERENCE').length;
-  if(behavCount)issues.push(['ok',`Note: ${behavCount} part(s) use simplified BEHAVIORAL models (not full transistor-level SPICE).`]);
-  if(refCount)issues.push(['warn',`${refCount} part(s) are REFERENCE-ONLY 3D models and have no electrical effect.`]);
-  if(!issues.some(x=>x[0]!=='ok'))issues.unshift(['ok',`All clear! ${parts.length} board part(s) · Solver: ${st.iters} iter, ${st.subSteps} sub-step(s), res ${st.maxResid.toExponential(1)} · Load ${fmt(iBat,'A')}.`]);
+  const behavCount=parts.filter(p=>window.simTier&&window.simTier(p.id)==='APPROX_BEHAVIORAL').length;
+  const refCount=parts.filter(p=>window.simTier&&window.simTier(p.id)==='VISUAL_ONLY').length;
+  if(behavCount)issues.push(['ok',`Note: ${behavCount} part(s) use APPROX BEHAVIORAL models (not full transistor-level SPICE).`]);
+  if(refCount)issues.push(['warn',`${refCount} part(s) are VISUAL ONLY reference models and have no electrical effect.`]);
+  if(!issues.some(x=>x[0]!=='ok'))issues.unshift(['ok',`All clear! ${parts.length} part(s) · ${st.method||'TRAP-O(dt²)'} · T=${window._simTempC??25}°C (VT=${((st.vt||.02569)*1000).toFixed(2)}mV) · ${st.iters} iter, ${st.subSteps} sub-steps, res ${st.maxResid.toExponential(1)} · Load ${fmt(iBat,'A')}.`]);
   diagList.replaceChildren(...issues.map(([cls,msg,partRef])=>{
     const d=document.createElement('div');
     d.className='diag-item'+(cls==='ok'?'':' '+cls);
@@ -4028,6 +4068,242 @@ mkCmd('Preset: RC Charge',()=>{
   chosen=c;show();
   document.getElementById('hint').textContent='// PRESET: RC Charge — Toggle switch OFF/ON and watch the live oscilloscope curve!';
 });
+
+/* Wire the "Simulated parts only" filter checkbox */
+const simOnlyEl=document.getElementById('sim-only');
+if(simOnlyEl)simOnlyEl.onchange=()=>document.getElementById('cat').onchange();
+
+/* 6. INDEXEDDB MULTI-PROJECT MANAGER + URL SHARE LINKS + TEST SUITE LAUNCHER */
+const projDlg=document.createElement('dialog');projDlg.id='proj-dlg';projDlg.style.cssText='width:min(620px,95vw)';
+projDlg.innerHTML=`
+  <h3>Project Manager (IndexedDB)</h3>
+  <div style="display:flex;gap:6px;margin:8px 0">
+    <input id="proj-name" type="text" placeholder="Project name…" style="flex:1;padding:7px 10px;background:rgba(2,8,20,0.92);color:var(--ink);border:1px solid rgba(0,240,255,0.36);border-radius:6px">
+    <button id="proj-save">Save New</button>
+    <button id="proj-close">Close</button>
+  </div>
+  <div id="proj-list" style="display:grid;gap:8px;max-height:52vh;overflow:auto;margin-top:10px"></div>`;
+document.body.append(projDlg);
+
+const DB_NAME='ComponentLab3D_Projects',STORE='projects';
+const openIDB=()=>new Promise((res,rej)=>{
+  if(typeof indexedDB==='undefined')return rej();
+  const r=indexedDB.open(DB_NAME,1);
+  r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:'id'})};
+  r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);
+});
+async function idbList(){
+  try{const db=await openIDB();return await new Promise((res,rej)=>{const tx=db.transaction(STORE,'readonly');const q=tx.objectStore(STORE).getAll();q.onsuccess=()=>res((q.result||[]).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0)));q.onerror=()=>rej(q.error)})}
+  catch{try{return JSON.parse(localStorage.getItem('lab-projects-fb')||'[]')}catch{return[]}}
+}
+async function idbPut(rec){
+  try{const db=await openIDB();await new Promise((res,rej)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(rec);tx.oncomplete=res;tx.onerror=rej})}
+  catch{const all=(await idbList()).filter(x=>x.id!==rec.id);all.unshift(rec);localStorage.setItem('lab-projects-fb',JSON.stringify(all.slice(0,20)))}
+}
+async function idbDel(id){
+  try{const db=await openIDB();await new Promise((res,rej)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(id);tx.oncomplete=res;tx.onerror=rej})}
+  catch{const all=(await idbList()).filter(x=>x.id!==id);localStorage.setItem('lab-projects-fb',JSON.stringify(all))}
+}
+
+async function renderProjects(){
+  const list=await idbList(),box=document.getElementById('proj-list');
+  if(!list.length){box.innerHTML='<p style="color:var(--muted);font:12px var(--mono)">No saved projects yet. Enter a name above and click Save New.</p>';return}
+  box.replaceChildren(...list.map(p=>{
+    const row=document.createElement('div');
+    row.style.cssText='display:flex;align-items:center;gap:10px;padding:8px;border:1px solid rgba(0,240,255,0.28);border-radius:8px;background:rgba(4,14,32,0.75)';
+    if(p.thumb){const im=document.createElement('img');im.src=p.thumb;im.style.cssText='width:84px;height:56px;object-fit:cover;border-radius:5px;border:1px solid rgba(0,240,255,0.3)';row.append(im)}
+    const info=document.createElement('div');info.style.cssText='flex:1;min-width:0';
+    info.innerHTML=`<b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${p.name}</b><small style="font:10.5px var(--mono);color:var(--muted)">${new Date(p.updatedAt).toLocaleString()} · ${(p.data&&p.data.parts?p.data.parts.length:0)} parts</small>`;
+    row.append(info);
+    const ld=document.createElement('button');ld.textContent='Open';ld.style.padding='5px 9px';
+    ld.onclick=()=>{if(window._pushUndo)window._pushUndo();window._loadCircuitV4(p.data,true);projDlg.close();document.getElementById('hint').textContent=`// PROJECT LOADED — "${p.name}"`};
+    const del=document.createElement('button');del.textContent='✕';del.style.padding='5px 8px';
+    del.onclick=async()=>{await idbDel(p.id);renderProjects()};
+    row.append(ld,del);return row;
+  }));
+}
+
+mkCmd('Projects',()=>{renderProjects();projDlg.showModal()});
+document.getElementById('proj-close').onclick=()=>projDlg.close();
+document.getElementById('proj-save').onclick=async()=>{
+  const nm=(document.getElementById('proj-name').value||'').trim()||'Circuit '+new Date().toLocaleTimeString();
+  let thImg='';try{ren.render(scene,cam);thImg=ren.domElement.toDataURL('image/jpeg',0.55)}catch{}
+  await idbPut({id:'p_'+Date.now(),name:nm,updatedAt:Date.now(),thumb:thImg,data:window._serializeV4()});
+  document.getElementById('proj-name').value='';
+  renderProjects();
+};
+
+/* Instant URL Share Link (#circuit=...) */
+mkCmd('Share Link',async()=>{
+  try{
+    const json=JSON.stringify(window._serializeV4());
+    const bytes=new TextEncoder().encode(json);
+    let bin='';bytes.forEach(b=>{bin+=String.fromCharCode(b)});
+    const url=location.href.split('#')[0]+'#circuit='+encodeURIComponent(btoa(bin));
+    history.replaceState(null,'',url);
+    if(navigator.clipboard)await navigator.clipboard.writeText(url);
+    document.getElementById('hint').textContent='// SHARE LINK COPIED — URL updated with full circuit hash!';
+  }catch(e){document.getElementById('hint').textContent='// Could not build share link for this circuit.'}
+});
+
+/* Auto-load shared circuit if present in URL hash */
+if(location.hash.includes('circuit=')){
+  setTimeout(()=>{
+    try{
+      const raw=decodeURIComponent(location.hash.split('circuit=')[1].split('&')[0]);
+      const bin=atob(raw);const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));
+      const data=JSON.parse(new TextDecoder().decode(bytes));
+      if(window._loadCircuitV4){window._loadCircuitV4(data,true);document.getElementById('hint').textContent='// SHARED CIRCUIT LOADED from URL link!'}
+    }catch{}
+  },350);
+}
+
+/* Open automated verification suite */
+mkCmd('Tests',()=>{window.open('tests.html','_blank','noopener')});
+
+/* 7. GUIDED PRACTICAL LAB EXPERIMENTS (VIVA & DEMO READY) */
+const expDlg=document.createElement('dialog');expDlg.id='exp-dlg';
+expDlg.style.cssText='width:min(720px,96vw);max-height:88vh';
+expDlg.innerHTML=`
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px">
+    <h3 style="margin:0">Guided Practical Experiments</h3>
+    <button id="exp-close" style="padding:5px 10px">Close</button>
+  </div>
+  <p style="font:12px/1.4 var(--mono);color:var(--muted);margin:0 0 10px">Click <b>Load Experiment</b> to auto-build the circuit on the 3D board, then follow the procedure and inspect live readings on the Oscilloscope or Digital Multimeter (<b>D</b>).</p>
+  <div id="exp-list" style="display:grid;gap:10px"></div>`;
+document.body.append(expDlg);
+
+const EXPERIMENTS=[
+  {
+    title:'Exp 1 — Ohm’s Law & LED Current Limiting',
+    aim:'Verify that a series resistor safely limits current through a forward-biased Red LED.',
+    formula:'R = (Vs − Vf) / I  →  (9 V − 2 V) / 1 kΩ ≈ 7 mA',
+    steps:[
+      'Load the circuit and switch the board battery to 9 V.',
+      'Click the Red LED in Inspect mode and press D to open the Digital Multimeter.',
+      'Toggle the switch OFF and ON — observe current drop to 0 mA and return to ~7 mA.',
+      'Compare with the red LED burnout limit (30 mA).'
+    ],
+    expected:'LED glows steadily (~7 mA, ~1.9–2.1 V forward drop). No burnout warning.',
+    viva:'Q: Why can’t we connect an LED directly to a 9 V battery?\nA: Above its forward voltage (~2 V), diode current rises exponentially (Shockley equation). Without a series resistor, current exceeds 30 mA and destroys the junction.',
+    load:()=>{
+      if(window._pushUndo)window._pushUndo();
+      parts.filter(p=>p.h.every(i=>i<360)).forEach(remove);V.fill(0);
+      batt=9;document.getElementById('bat').value='9';document.getElementById('hud-pwr').textContent='PWR 9.0V';
+      place('Jumper wire',[at(5,10),at(5,0)]);
+      place('1 kΩ',[at(5,2),at(11,2)]);
+      const led=place('Red LED',[at(11,4),at(17,4)]);
+      place('Toggle switch',[at(17,2),at(23,2)]).on=true;
+      place('Jumper wire',[at(23,4),at(23,11)]);
+      chosen=led;show();
+    }
+  },
+  {
+    title:'Exp 2 — Voltage Divider Network',
+    aim:'Measure the unloaded midpoint voltage of two equal series resistors.',
+    formula:'Vout = Vin × R2 / (R1 + R2)  →  9 V × 10k / (10k + 10k) = 4.50 V',
+    steps:[
+      'Load the circuit (two 10 kΩ resistors in series with a parallel Voltmeter).',
+      'Inspect the Voltmeter — read DC voltage on both the sidebar and Multimeter.',
+      'Check current: I = 9 V / 20 kΩ = 0.45 mA.'
+    ],
+    expected:'Voltmeter reads ~4.50 V (within <1% of ideal theoretical value).',
+    viva:'Q: What happens if you connect a low-resistance load across Vout?\nA: The load sits in parallel with R2, lowering effective bottom resistance and causing Vout to sag ("loading effect").',
+    load:()=>{
+      if(window._pushUndo)window._pushUndo();
+      parts.filter(p=>p.h.every(i=>i<360)).forEach(remove);V.fill(0);
+      batt=9;document.getElementById('bat').value='9';document.getElementById('hud-pwr').textContent='PWR 9.0V';
+      place('Jumper wire',[at(6,10),at(6,0)]);
+      place('10 kΩ',[at(6,2),at(14,2)]);
+      place('10 kΩ',[at(14,3),at(22,3)]);
+      const m=place('Voltmeter',[at(14,4),at(22,4)]);
+      place('Jumper wire',[at(22,2),at(22,11)]);
+      chosen=m;show();
+    }
+  },
+  {
+    title:'Exp 3 — RC Charging Transient (τ = RC)',
+    aim:'Observe exponential capacitor charging and measure voltage at t = τ and t = 5τ.',
+    formula:'τ = R × C = 10 kΩ × 100 µF = 1.0 s   |   Vc(t) = Vs (1 − e^(−t/τ))',
+    steps:[
+      'Load the circuit — the 100 µF capacitor is pre-selected.',
+      'Watch the live charging curve rise on the neon Oscilloscope.',
+      'Click "Freeze Scope (Hold)" when the trace reaches steady state (~5 s).',
+      'Toggle the switch OFF/ON to repeat the experiment.'
+    ],
+    expected:'At t = 1.0 s (1τ): ~5.69 V (63.2%). At t = 5.0 s (5τ): ~8.94 V (>99%).',
+    viva:'Q: Why does capacitor voltage change smoothly instead of jumping instantaneously?\nA: I = C·dV/dt. An instant voltage jump would require infinite current, which the series resistor prevents.',
+    load:()=>{
+      if(window._pushUndo)window._pushUndo();
+      parts.filter(p=>p.h.every(i=>i<360)).forEach(remove);V.fill(0);
+      batt=9;document.getElementById('bat').value='9';document.getElementById('hud-pwr').textContent='PWR 9.0V';
+      place('Jumper wire',[at(5,10),at(5,0)]);
+      place('Toggle switch',[at(5,2),at(11,2)]).on=true;
+      place('10 kΩ',[at(11,3),at(18,3)]);
+      const c=place('Electrolytic 100 µF',[at(18,4),at(18,11)]);
+      chosen=c;show();
+    }
+  },
+  {
+    title:'Exp 4 — 555 Timer Astable Blinker',
+    aim:'Build a self-oscillating pulse generator driving a Green LED.',
+    formula:'TRIG < ⅓ Vs sets output HIGH  |  THR > ⅔ Vs resets output LOW',
+    steps:[
+      'Load the 555 blinker circuit.',
+      'Watch the Green LED blink automatically and the pulsing orb energy flow.',
+      'Inspect the Green LED or 555 timer to view the square-wave trace on the Oscilloscope.',
+      'Try slowing Simulation Speed to 0.25× to inspect transitions clearly.'
+    ],
+    expected:'Periodic rectangular output pulses oscillating cleanly between ~0 V and ~9 V.',
+    viva:'Q: Is this 555 model a full transistor-level SPICE simulation?\nA: No — it is clearly labeled APPROX BEHAVIORAL. It simulates the core ⅓ and ⅔ threshold flip-flop logic cleanly for learning timing behavior.',
+    load:()=>{document.getElementById('demo2').click()}
+  },
+  {
+    title:'Exp 5 — Brushed DC Motor Back-EMF & Spin-Up',
+    aim:'Observe stall current vs running current and rotor acceleration on a PMDC motor.',
+    formula:'V = I·Ra + Ke·ω   |   J·(dω/dt) = Kt·I − b·ω',
+    steps:[
+      'Load the DC Motor circuit (pre-selected) and switch it ON.',
+      'Watch the 4-blade propeller fan accelerate smoothly from rest (inertia J).',
+      'Read live Current, RPM, and Back-EMF in the Inspector panel.',
+      'Notice running current is lower than initial stall current because back-EMF opposes Vs.'
+    ],
+    expected:'Motor accelerates smoothly to steady RPM; current drops as back-EMF builds up.',
+    viva:'Q: Why do DC motors draw maximum current at startup?\nA: At ω = 0 (stall), back-EMF (Ke·ω) is zero, so current is limited only by armature resistance Ra: I_stall = V / Ra.',
+    load:()=>{
+      if(window._pushUndo)window._pushUndo();
+      parts.filter(p=>p.h.every(i=>i<360)).forEach(remove);V.fill(0);
+      batt=9;document.getElementById('bat').value='9';document.getElementById('hud-pwr').textContent='PWR 9.0V';
+      place('Jumper wire',[at(6,10),at(6,0)]);
+      place('Toggle switch',[at(6,2),at(12,2)]).on=true;
+      const mot=place('DC motor',[at(12,3),at(20,3)]);
+      place('Jumper wire',[at(20,2),at(20,11)]);
+      chosen=mot;show();
+    }
+  }
+];
+
+const expList=document.getElementById('exp-list');
+EXPERIMENTS.forEach(exp=>{
+  const card=document.createElement('div');
+  card.style.cssText='padding:12px 14px;border-radius:10px;border:1px solid rgba(0,240,255,0.28);background:rgba(4,14,32,0.78)';
+  card.innerHTML=`
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <b style="color:var(--cu);font-family:var(--head);font-size:13px;letter-spacing:.05em">${exp.title}</b>
+      <button class="exp-go" style="padding:5px 11px;font-size:11px">Load Experiment</button>
+    </div>
+    <p style="margin:6px 0 4px;font-size:13px">${exp.aim}</p>
+    <div style="font:11.5px/1.35 var(--mono);color:var(--accent3);background:rgba(0,255,170,0.06);padding:5px 8px;border-radius:5px;border-left:3px solid var(--accent3);margin:6px 0">${exp.formula}</div>
+    <details style="margin-top:6px"><summary style="cursor:pointer;font:12px var(--mono);color:var(--cu)">Procedure, Expected &amp; Viva Q&amp;A</summary>
+      <ol style="margin:6px 0;padding-left:20px;font-size:12.5px;color:#d6f0ff">${exp.steps.map(s=>`<li>${s}</li>`).join('')}</ol>
+      <p style="margin:5px 0;font-size:12.5px"><b style="color:var(--accent3)">Expected:</b> ${exp.expected}</p>
+      <p style="margin:5px 0;font:12px/1.4 var(--mono);color:#ffe8a3;white-space:pre-line;background:rgba(255,190,11,0.08);padding:6px 8px;border-radius:5px">${exp.viva}</p>
+    </details>`;
+  card.querySelector('.exp-go').onclick=()=>{exp.load();expDlg.close();document.getElementById('hint').textContent='// LOADED — '+exp.title};
+  expList.append(card);
+});
+document.getElementById('exp-close').onclick=()=>expDlg.close();
+mkCmd('Experiments',()=>expDlg.showModal());
 })();
 </script>
 </body>
